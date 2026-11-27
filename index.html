@@ -464,6 +464,11 @@ table.pr-table tr.pr-total td{border-top:1.2px solid #A9812B;border-bottom:none;
 .q-b.ok{background:var(--good-bg);color:var(--good);}.q-b.bad{background:var(--bad-bg);color:var(--bad);}.q-b.mid{background:var(--paper-2);color:var(--text-soft);}
 #qActions{display:none;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;}
 .q-sep{margin:22px 0 8px;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-soft);}
+input[type="search"]::-webkit-search-cancel-button,input[type="search"]::-webkit-search-decoration{-webkit-appearance:none;appearance:none;display:none;}
+input[type="search"],#searchBox{padding-right:42px !important;}
+#xLayer{position:fixed;left:0;top:0;width:0;height:0;z-index:2147483000;pointer-events:none;}
+.x-clear{position:fixed;display:none;align-items:center;justify-content:center;padding:0;border:0;border-radius:50%;background:var(--rule-strong,#c9c2b3);color:var(--ink,#222);font-size:19px;line-height:1;cursor:pointer;pointer-events:auto;font-family:var(--sans,sans-serif);transition:background .12s;touch-action:manipulation;}
+.x-clear:hover,.x-clear:active{background:var(--ink,#222);color:#fff;}
 </style>
 </head>
 <body>
@@ -709,8 +714,8 @@ table.pr-table tr.pr-total td{border-top:1.2px solid #A9812B;border-bottom:none;
     </div>
 
     <div class="tab-panel active" id="tabXlsx">
-      <div id="qFresh" class="q-fresh"></div>
-      <label class="q-drop" id="qDrop"><b>Carga rápida: toca aquí o arrastra tus archivos</b>Puedes elegir uno o varios Excel de SICOIN GL a la vez. Se leen aquí en tu navegador, se comparan con el total oficial y los que coinciden se guardan con un solo botón.<input type="file" id="qFiles" accept=".xls,.xlsx" multiple></label>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:stretch;margin-bottom:12px"><div id="qFresh" class="q-fresh" style="flex:1;min-width:220px;margin:0"></div><a class="btn" href="https://sicoingl.minfin.gob.gt/presentacion/login/frmLoginNuevo.aspx" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">1. Abrir SICOIN GL ↗</a></div>
+      <label class="q-drop" id="qDrop"><b>2. Carga rápida: toca aquí o arrastra tus archivos</b>Puedes elegir uno o varios Excel de SICOIN GL a la vez. Se leen aquí en tu navegador, se comparan con el total oficial y los que coinciden se guardan con un solo botón.<input type="file" id="qFiles" accept=".xls,.xlsx" multiple></label>
       <div class="status-msg" id="qStatus"></div>
       <div id="qQueue" style="margin-top:12px"></div>
       <div id="qActions"><button class="btn" id="qSaveOk">Guardar</button><button class="btn secondary" id="qClear">Limpiar lista</button><span id="qNote" style="font-size:12.5px;color:var(--text-soft)"></span></div>
@@ -3473,6 +3478,48 @@ table.pr-table tr.pr-total td{border-top:1.2px solid #A9812B;border-bottom:none;
     qFresh();
   }
 
+  /* ================= v6: botón X para borrar en todos los buscadores ================= */
+  function initClearButtons(){
+    var SEL='input[type="search"], #searchBox';
+    var layer=document.createElement('div'); layer.id='xLayer'; document.body.appendChild(layer);
+    var map=new Map(), pending=false;
+    function mk(inp){
+      var b=document.createElement('button'); b.type='button'; b.className='x-clear'; b.setAttribute('aria-label','Borrar búsqueda'); b.title='Borrar'; b.innerHTML='&times;';
+      b.addEventListener('mousedown',function(e){ e.preventDefault(); });
+      b.addEventListener('click',function(e){
+        e.preventDefault(); e.stopPropagation();
+        var el=map.get(b)||inp; if(!el.isConnected&&el.id) el=document.getElementById(el.id)||el;
+        el.value=''; el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));
+        var cur=el.id?document.getElementById(el.id):el; if(cur){ try{ cur.focus(); }catch(x){} }
+        schedule();
+      });
+      layer.appendChild(b); return b;
+    }
+    function tick(){
+      pending=false;
+      var inputs=Array.prototype.slice.call(document.querySelectorAll(SEL));
+      var vw=window.innerWidth, vh=window.innerHeight, alive=new Set();
+      inputs.forEach(function(inp){
+        alive.add(inp);
+        var b=inp.__xb; if(!b){ b=inp.__xb=mk(inp); map.set(b,inp); }
+        var r=inp.getBoundingClientRect();
+        var show=inp.value && inp.offsetParent!==null && r.width>0 && r.height>0 && r.bottom>0 && r.top<vh && r.right>0 && r.left<vw;
+        if(!show){ b.style.display='none'; return; }
+        var s=Math.min(28,Math.max(22,r.height-10));
+        b.style.display='flex'; b.style.width=s+'px'; b.style.height=s+'px';
+        b.style.left=(r.right-s-8)+'px'; b.style.top=(r.top+(r.height-s)/2)+'px';
+      });
+      Array.prototype.slice.call(layer.children).forEach(function(b){ var el=map.get(b); if(!el||!alive.has(el)){ map.delete(b); b.remove(); } });
+    }
+    function schedule(){ if(pending) return; pending=true; requestAnimationFrame(tick); }
+    ['input','change','focusin','focusout','resize','orientationchange'].forEach(function(ev){ window.addEventListener(ev,schedule,true); });
+    window.addEventListener('scroll',schedule,true);
+    document.addEventListener('click',function(){ setTimeout(schedule,60); },true);
+    new MutationObserver(schedule).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','value']});
+    setInterval(schedule,700);
+    schedule();
+  }
+
   function safe(fn, label){
     try{ fn(); } catch(e){ console.error('Error renderizando '+label+':', e); }
   }
@@ -3784,6 +3831,7 @@ table.pr-table tr.pr-total td{border-top:1.2px solid #A9812B;border-bottom:none;
 
   bindV4();
   bindV5();
+  initClearButtons();
   bindV3();
   (async function init(){
     var savedName = localStorage.getItem('budget_dashboard_member_name');
