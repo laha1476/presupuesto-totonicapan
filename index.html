@@ -670,6 +670,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
         <button class="btn secondary" id="cmpSwap" type="button" title="Intercambiar">⇄</button>
         <label>Hasta (B)<select id="cmpSelB"></select></label>
         <button class="btn secondary" id="cmpExport" type="button">⬇ Excel</button>
+        <button class="btn secondary" id="cmpPdf" type="button">🖨 Imprimir informe (PDF)</button>
       </div>
       <div id="cmpBody"></div>
     </section>
@@ -2727,7 +2728,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
       head('Ejecución por programa');
       doc.autoTable({startY:y,theme:'grid',styles:{fontSize:7.8,cellPadding:1.6,lineColor:[217,209,190],lineWidth:.2},headStyles:{fillColor:[22,35,58],textColor:[241,234,211]},
         margin:{left:12,right:12},columnStyles:{2:{halign:'right'},3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'}},
-        head:[['Programa','Obras s/dev.','Vigente','Devengado','% ejec.','Saldo disp.','Δ devengado']],
+        head:[['Programa','Obras s/dev.','Vigente','Devengado','% ejec.','Saldo disp.','Var. devengado']],
         body:s.programas.map(function(g){ var q=pm[g.codigo]; return [g.codigo+' · '+abbr(g.nombre,38),g._pendCount||0,fmtQ(g.vigente),fmtQ(g.devengado),fmtPct(g.vigente?g.devengado/g.vigente*100:0),fmtQ(g.saldoDisponible),p?((g.devengado-(q?q.devengado:0))>0.5?'+':'')+fmtCompact(g.devengado-(q?q.devengado:0)):'—']; })});
       y=doc.lastAutoTable.finalY+8;
       var pri=buildPriorities().filter(function(r){return r.sev!=='info';});
@@ -3054,13 +3055,99 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     XLSX.writeFile(wb,'comparacion_'+c.A.periodEnd+'_a_'+c.B.periodEnd+'.xlsx');
   }
 
+  /* ================= v7: informe PDF de cambios entre cortes ================= */
+  function pdfT(t){ return String(t||'').replace(/→/g,'a').replace(/Δ/g,'Var.'); }
+  function exportChangesPDF(c){
+    if(!c){ alert('No hay una comparación para imprimir. Se necesitan al menos 2 cortes.'); return; }
+    try{
+      var Ctor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF;
+      var doc=new Ctor({unit:'mm',format:'letter'});
+      var W=doc.internal.pageSize.getWidth(), H=doc.internal.pageSize.getHeight(), M=12, E=c.E, A=c.A, B=c.B;
+      var INK=[22,35,58], GOLD=[169,129,43], LINE=[217,209,190];
+      doc.setFillColor(22,35,58); doc.rect(0,0,W,30,'F'); doc.setFillColor(169,129,43); doc.rect(0,30,W,1.2,'F');
+      doc.setTextColor(216,190,126); doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.text('MUNICIPALIDAD DE TOTONICAPÁN · CLASIFICACIÓN INSTITUCIONAL 12100801',M,10);
+      doc.setTextColor(246,240,220); doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.text('Informe de cambios entre cortes',M,20);
+      doc.setFont('helvetica','normal'); doc.setFontSize(9.5);
+      doc.text('Del '+fmtDate(A.periodEnd)+' al '+fmtDate(B.periodEnd)+'  ·  '+c.days+(c.days===1?' día':' días')+' entre cortes',M,26.5);
+      var y=38; doc.setTextColor(32,41,58);
+      if(isReview(A)||isReview(B)){ doc.setFillColor(244,233,211); doc.rect(M,y-4,W-2*M,9,'F'); doc.setFontSize(8.5); doc.setTextColor(110,74,15);
+        doc.text('ATENCIÓN: alguno de los dos cortes está pendiente de revisión; las diferencias pueden deberse a datos incompletos.',M+3,y+1.8); y+=11; doc.setTextColor(32,41,58); }
+      function head(txt,sub){
+        if(y>H-40){ doc.addPage(); y=16; }
+        doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(22,35,58); doc.text(txt,M,y);
+        doc.setDrawColor(169,129,43); doc.setLineWidth(.5); doc.line(M,y+1.6,W-M,y+1.6); y+=5.5;
+        if(sub){ doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(91,99,115); var L=doc.splitTextToSize(sub,W-2*M); doc.text(L,M,y); y+=L.length*3.6+1.5; }
+        doc.setFont('helvetica','normal'); doc.setTextColor(32,41,58);
+      }
+      function tbl(headRow,body,cols,extra){
+        doc.autoTable(Object.assign({startY:y,theme:'grid',margin:{left:M,right:M},styles:{font:'helvetica',fontSize:7.4,cellPadding:1.5,lineColor:LINE,lineWidth:.2,textColor:[32,41,58],valign:'top'},
+          headStyles:{fillColor:INK,textColor:[241,234,211],fontSize:7.4},alternateRowStyles:{fillColor:[251,249,244]},columnStyles:cols||{},head:[headRow],body:body,rowPageBreak:'avoid'},extra||{}));
+        y=doc.lastAutoTable.finalY+7;
+      }
+      var dd=c.tB.devengado-c.tA.devengado, n=c.cats;
+      var frase='Entre el '+fmtDate(A.periodEnd)+' y el '+fmtDate(B.periodEnd)+' el devengado '+(Math.abs(dd)<0.5?'no cambió':(dd>0?'aumentó ':'disminuyó ')+fmtQ(Math.abs(dd)))+
+        ' y la ejecución pasó de '+E.pa.toFixed(1)+'% a '+E.pb.toFixed(1)+'% ('+sgnPP(E.dpp)+': '+sgnPP(E.effDev)+' por nuevo devengado y '+sgnPP(E.effBud)+' por cambio de presupuesto). '+
+        'De las obras: '+n.avance.length+' con nuevo devengado, '+n.sinvar.length+' sin variación, '+n.ajuste.length+' con ajuste de presupuesto, '+n.reversion.length+' con reversión, '+n.nuevas.length+' nuevas y '+n.desaparecidas.length+' que dejaron de aparecer.';
+      head('Resumen');
+      doc.setFontSize(9); var fl=doc.splitTextToSize(frase,W-2*M); doc.text(fl,M,y); y+=fl.length*4.2+3;
+      var R={halign:'right'};
+      tbl(['Indicador','Corte '+fmtDate(A.periodEnd),'Corte '+fmtDate(B.periodEnd),'Cambio'],[
+        ['Presupuesto vigente',fmtQ(c.tA.vigente),fmtQ(c.tB.vigente),sgn(c.tB.vigente-c.tA.vigente)],
+        ['Devengado',fmtQ(c.tA.devengado),fmtQ(c.tB.devengado),sgn(c.tB.devengado-c.tA.devengado)],
+        ['Pagado',fmtQ(c.tA.pagado),fmtQ(c.tB.pagado),sgn(c.tB.pagado-c.tA.pagado)],
+        ['% de ejecución',E.pa.toFixed(1)+'%',E.pb.toFixed(1)+'%',sgnPP(E.dpp)],
+        ['   por nuevo devengado','','',sgnPP(E.effDev)],
+        ['   por cambio de presupuesto','','',sgnPP(E.effBud)]],{1:R,2:R,3:R});
+
+      var pc=c.progs.filter(function(p){ return p.onlyA||p.onlyB||Math.abs(p.dB-p.dA)>0.5||Math.abs(p.vB-p.vA)>0.5; });
+      head('Programas con cambios',pc.length+' de '+c.progs.length+' programas tuvieron movimiento entre los dos cortes.');
+      if(pc.length) tbl(['Programa','Var. vigente','Var. devengado','% ejecución','Cambio'],pc.map(function(p){
+        return [p.code+' — '+abbr(p.name,48)+(p.onlyA?' (ya no aparece)':'')+(p.onlyB?' (nuevo)':''),sgn(p.vB-p.vA),sgn(p.dB-p.dA),p.e.pa.toFixed(1)+'% a '+p.e.pb.toFixed(1)+'%',sgnPP(p.e.dpp)]; }),{1:R,2:R,3:R,4:R});
+      else { doc.setFontSize(8.5); doc.text('Ningún programa cambió.',M,y); y+=8; }
+
+      function obras(cat,title,sub,showDev){
+        var L=n[cat]; if(!L.length) return;
+        head(title+' ('+L.length+')',sub);
+        tbl(['Obra / proyecto','Prog.','Vigente','Var. devengado','Detalle'],L.map(function(it){
+          var o=it.x.o, v=it.b?it.b.vigente:it.a.vigente;
+          return [o.codigo+' · '+abbr(o.nombre,70)+'\n'+abbr(it.x.ctx.proyecto,70),it.x.pg.codigo,fmtQ(v),Math.abs(it.dd)>0.5?sgn(it.dd):(it.b?'—':''),pdfT(obraNote(it))]; }),
+          {0:{cellWidth:62},1:{cellWidth:11,halign:'center'},2:{cellWidth:24,halign:'right'},3:{cellWidth:24,halign:'right'},4:{cellWidth:'auto'}});
+      }
+      obras('avance','Obras con nuevo devengado','Obras cuyo devengado aumentó respecto al corte anterior, de mayor a menor.');
+      obras('reversion','Obras con reversión','El devengado de estas obras bajó; conviene revisar la causa.');
+      obras('ajuste','Obras con ajuste de presupuesto','El presupuesto vigente cambió. Si el devengado no cambió, el porcentaje varía solo por el presupuesto.');
+      obras('nuevas','Obras nuevas en el reporte','No aparecían en el corte anterior.');
+      obras('desaparecidas','Obras que dejaron de aparecer','Estaban en el corte anterior y ya no están en el actual.');
+
+      var sd=flat(B).filter(function(x){ return isSinDev(x.o); }).sort(function(a,b){ return b.o.vigente-a.o.vigente; });
+      var mA=obraMap(A), totSD=sd.reduce(function(s,x){ return s+x.o.vigente; },0);
+      head('Obras sin devengado registrado ('+sd.length+')','Al corte '+fmtDate(B.periodEnd)+': obras con presupuesto vigente y sin ningún devengado. Vigente total: '+fmtQ(totSD)+' ('+(c.tB.vigente?(totSD/c.tB.vigente*100).toFixed(1):'0.0')+'% del presupuesto).');
+      if(sd.length) tbl(['#','Obra / proyecto','Prog.','Vigente','Situación'],sd.map(function(x,i){
+        var a=mA[x.key]; var sit=!a?'Nueva en el reporte':(a.o.devengado>0?'Antes tenía devengado':'Sin devengado también en '+fmtDate(A.periodEnd));
+        return [String(i+1),x.o.codigo+' · '+abbr(x.o.nombre,70)+'\n'+abbr(x.ctx.proyecto,70),x.pg.codigo,fmtQ(x.o.vigente),sit]; }),
+        {0:{cellWidth:9,halign:'center'},1:{cellWidth:'auto'},2:{cellWidth:11,halign:'center'},3:{cellWidth:26,halign:'right'},4:{cellWidth:44}});
+      else { doc.setFontSize(8.5); doc.text('Todas las obras con presupuesto tienen devengado registrado.',M,y); y+=8; }
+
+      var pages=doc.getNumberOfPages();
+      for(var i=1;i<=pages;i++){ doc.setPage(i); doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(138,143,156);
+        doc.text('Fuente: SICOIN GL — Ejecución de Egresos · Informe generado el '+(function(){var d=new Date();return fmtDate(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'));})(),M,H-7); doc.text('Página '+i+' de '+pages,W-M,H-7,{align:'right'}); }
+      doc.save('informe_cambios_'+A.periodEnd+'_a_'+B.periodEnd+'.pdf');
+    }catch(e){ console.error(e); alert('No se pudo generar el PDF: '+(e&&e.message?e.message:e)); }
+  }
+  function printChangesFrom(src){
+    var c;
+    if(src==='cmp') c=V4.lastCmp;
+    else { var s=currentSnapshot(), p=prevSnapshot(); c=(s&&p)?compareSnaps(p,s):null; }
+    exportChangesPDF(c);
+  }
+
   /* ---------- Resumen: «¿Qué cambió?» con el comparador ---------- */
   function renderChanges(){
     var s=currentSnapshot(), p=prevSnapshot(), box=document.getElementById('changeBox'), sub=document.getElementById('chgSub');
     if(!s){ box.innerHTML='<p class="note-sm">Sin datos cargados todavía.</p>'; sub.textContent=''; return; }
     if(!p){ sub.textContent=''; box.innerHTML='<p class="note-sm">Este es el primer corte registrado. Al cargar el siguiente verás aquí qué cambió y por qué.</p>'; return; }
     var c=compareSnaps(p,s), E=c.E, t=c.tB, tp=c.tA;
-    sub.innerHTML='<a href="#" class="lnk" data-cmpgo="1">Comparar con otro corte →</a>';
+    sub.innerHTML='<button type="button" class="btn secondary" data-chgpdf="res" style="padding:6px 12px;font-size:12.5px;margin-right:12px">🖨 Imprimir informe (PDF)</button><a href="#" class="lnk" data-cmpgo="1">Comparar con otro corte →</a>';
     function cls(v){ return v>0.049?'up':(v<-0.049?'down':''); }
     var k=[['Nuevo devengado',sgn(t.devengado-tp.devengado),cls(t.devengado-tp.devengado),''],
            ['Nuevos pagos',sgn(t.pagado-tp.pagado),cls(t.pagado-tp.pagado),''],
@@ -3327,6 +3414,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     document.getElementById('cmpSelB').addEventListener('change',function(){ V4.cmpB=this.value; renderComparar(); });
     document.getElementById('cmpSwap').addEventListener('click',function(){ var t=V4.cmpA; V4.cmpA=V4.cmpB; V4.cmpB=t; renderComparar(); });
     document.getElementById('cmpExport').addEventListener('click',exportComparison);
+    document.getElementById('cmpPdf').addEventListener('click',function(){ printChangesFrom('cmp'); });
     document.getElementById('qExport').addEventListener('click',exportQuality);
     document.getElementById('obSave').addEventListener('click',saveCurrentFilter);
     document.getElementById('obExport').addEventListener('click',exportObrasQuery);
@@ -3351,6 +3439,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
       var gv=t.closest('[data-gotoview]'); if(gv){ e.preventDefault(); switchView(gv.getAttribute('data-gotoview')); return; }
       var mv=t.closest('[data-mv]'); if(mv){ switchView(mv.getAttribute('data-mv')); return; }
       var fo=t.closest('[data-follow]'); if(fo){ e.preventDefault(); e.stopImmediatePropagation(); try{ openTaskModal(JSON.parse(decodeURIComponent(fo.getAttribute('data-follow')))); }catch(x){} return; }
+      var cp2=t.closest('[data-chgpdf]'); if(cp2){ e.preventDefault(); printChangesFrom('res'); return; }
       var cg=t.closest('[data-cmpgo]'); if(cg){ e.preventDefault(); goComparar({fromRes:true}); return; }
       var cc=t.closest('[data-cmpcat]'); if(cc){ e.preventDefault(); if(cc.hasAttribute('data-fromres')) goComparar({fromRes:true,cat:cc.getAttribute('data-cmpcat'),q:''}); else { V4.cmpCat=cc.getAttribute('data-cmpcat'); V4.cmpLimit=100; renderComparar(); } return; }
       var cq=t.closest('[data-cmpq]'); if(cq){ e.preventDefault(); e.stopImmediatePropagation(); closeFicha(); goComparar({q:cq.getAttribute('data-cmpq'),cat:'all'}); return; }
