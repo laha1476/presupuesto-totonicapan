@@ -497,7 +497,9 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     <button class="view-tab" data-view="carga" data-title="Cargar información"><span class="ic">⇪</span>Cargar información</button>
   </nav>
   <div class="side-tools">
-    <label for="periodSelect">Corte</label>
+    <label for="yearSelect">Ejercicio fiscal</label>
+    <select id="yearSelect"></select>
+    <label for="periodSelect" style="margin-top:8px">Corte</label>
     <select id="periodSelect"></select>
     <span class="count"><b id="metaCount">0</b> cortes registrados</span>
     <div class="side-row"><button class="side-btn" id="btnExact" type="button" title="Alternar entre millones y quetzales con centavos">Q exactos</button><button class="side-btn" id="btnMeeting" type="button" title="Cifras grandes para proyectar">🖥 Reunión</button></div>
@@ -849,7 +851,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   var isConfigured = /^https:\/\/.+\.supabase\.co/.test(SUPABASE_URL) && SUPABASE_ANON_KEY.length > 20;
   var supabaseClient = (isConfigured && window.supabase) ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
-  var state = { snapshots: [], selectedPeriod: null, filter:'todos', q:'', view:'resumen', sortKey:'pct', sortDir:'desc' };
+  var state = { allSnaps: [], years: [], year: null, snapshots: [], selectedPeriod: null, filter:'todos', q:'', view:'resumen', sortKey:'pct', sortDir:'desc' };
   window.__printRegistry = [];
 
   function setConfigBanner(msg){
@@ -1758,6 +1760,28 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   }
 
   /* ============ Storage: load / save / delete ============ */
+  /* ---- Ejercicio fiscal: cada corte pertenece al año de su fecha final ---- */
+  function applyYear(all){
+    state.allSnaps = all;
+    var years = {}; all.forEach(function(x){ years[x.periodEnd.slice(0,4)] = 1; });
+    state.years = Object.keys(years).sort();
+    var y = null; try{ y = localStorage.getItem('budget_year'); }catch(e){}
+    if(!y || !years[y]) y = state.years.length ? state.years[state.years.length-1] : null;
+    state.year = y;
+    return all.filter(function(x){ return x.periodEnd.slice(0,4)===y; });
+  }
+  function setYearFor(periodEnd){
+    var y = String(periodEnd||'').slice(0,4); if(!y) return;
+    try{ localStorage.setItem('budget_year', y); }catch(e){}
+  }
+  function renderYearSelect(){
+    var sel = document.getElementById('yearSelect'); if(!sel) return;
+    var yrs = (state.years||[]).slice().reverse();
+    sel.innerHTML = yrs.map(function(y){ var n=(state.allSnaps||[]).filter(function(x){return x.periodEnd.slice(0,4)===y;}).length; return '<option value="'+y+'">'+y+' · '+n+(n===1?' corte':' cortes')+'</option>'; }).join('');
+    if(state.year) sel.value = state.year;
+    sel.disabled = yrs.length<2;
+    var c = document.getElementById('metaCount'); if(c && c.parentNode && state.year) c.parentNode.lastChild.textContent = ' cortes registrados en '+state.year;
+  }
   async function loadSnapshots(){
     if(!supabaseClient){
       setConfigBanner('Este dashboard todavía no está conectado a Supabase. Revisa el bloque <code>SUPABASE CONFIGURATION</code> en el script.');
@@ -1801,7 +1825,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
       snaps.forEach(function(sn){ sn.meta = metaMap[sn.periodEnd] || null; });
       await loadTasks();
       setConfigBanner(null);
-      return snaps;
+      return applyYear(snaps);
     }catch(e){
       console.error("Error cargando desde Supabase:", e);
       setConfigBanner('No se pudo leer de Supabase: <b>'+(e.message||e)+'</b>. Revisa que la tabla <code>budget_obras_snapshots</code> exista y que las políticas de RLS permitan lectura pública.');
@@ -1816,6 +1840,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
       await replaceSnapshotSafely(periodEnd, rows);
       var metaNote='';
       try{ if(metaRec) await upsertMeta(metaRec); }catch(me){ metaNote=' (no se pudo registrar el estado de validación: '+me.message+')'; }
+      setYearFor(periodEnd);
       state.snapshots = await loadSnapshots();
       state.selectedPeriod = periodEnd;
       statusEl.className = 'status-msg ok';
@@ -3458,7 +3483,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   function todayIso(){ var d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
   function qFresh(){
     var el=document.getElementById('qFresh'); if(!el) return;
-    var snaps=state.snapshots||[];
+    var snaps=state.allSnaps&&state.allSnaps.length?state.allSnaps:(state.snapshots||[]);
     if(!snaps.length){ el.className='q-fresh warn'; el.innerHTML='Todavía no hay cortes guardados.'; return; }
     var last=snaps[snaps.length-1].periodEnd, d=daysBetween(last,todayIso());
     var cls=d<=1?'ok':(d<=3?'mid':'warn');
@@ -3490,7 +3515,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
       if(it.st==='saved'||it.st==='fail') return;
       if(it.err){ it.st='err'; return; }
       if(best[it.periodEnd]!==i){ it.st='dup'; it.skip=true; return; }
-      var ex=(state.snapshots||[]).find(function(s){ return s.periodEnd===it.periodEnd; });
+      var ex=(state.allSnaps||state.snapshots||[]).find(function(s){ return s.periodEnd===it.periodEnd; });
       it.exists=!!ex;
       it.st = it.vok===true?'ok':(it.vok===false?'dif':'sinver');
     });
@@ -3542,7 +3567,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
         it.st='saved'; done++;
       }catch(e){ it.st='fail'; it.err=e.message; bad++; }
     }
-    try{ state.snapshots=await loadSnapshots(); if(todo.length){ state.selectedPeriod=todo[todo.length-1].periodEnd; } render(); }catch(e){}
+    try{ if(todo.length) setYearFor(todo[todo.length-1].periodEnd); state.snapshots=await loadSnapshots(); if(todo.length){ state.selectedPeriod=todo[todo.length-1].periodEnd; } render(); }catch(e){}
     Q.busy=false; qRender(); qFresh();
     st.className='status-msg '+(bad?'err':'ok');
     st.textContent=done+(done===1?' corte guardado':' cortes guardados')+(bad?(' · '+bad+' con error'):'')+'. El tablero ya está actualizado para todo el equipo.';
@@ -3614,6 +3639,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   }
   function render(){
     try{ qFresh(); }catch(e){}
+    safe(renderYearSelect, 'selector de ejercicio');
     safe(renderPeriodSelect, 'selector de corte');
     safe(renderStatus, 'estado del corte');
     safe(renderHero, 'resumen general');
@@ -3668,6 +3694,14 @@ input[type="search"],#searchBox{padding-right:42px !important;}
       document.querySelectorAll('.chip').forEach(function(c){c.classList.remove('active');});
       chip.classList.add('active'); state.filter = chip.dataset.filter; renderTree();
     });
+  });
+  document.getElementById('yearSelect').addEventListener('change', function(e){
+    var y = e.target.value; try{ localStorage.setItem('budget_year', y); }catch(x){}
+    state.snapshots = (state.allSnaps||[]).filter(function(x){ return x.periodEnd.slice(0,4)===y; });
+    state.year = y; state.selectedPeriod = state.snapshots.length ? state.snapshots[state.snapshots.length-1].periodEnd : null;
+    try{ V4.cmpA=null; V4.cmpB=null; V4.cmpQ=''; }catch(x){}
+    render(); window.scrollTo({top:0});
+    flashSyncBanner('Ahora estás viendo el ejercicio fiscal '+y+'.');
   });
   document.getElementById('periodSelect').addEventListener('change', function(e){ state.selectedPeriod = e.target.value; render(); });
 
@@ -3898,7 +3932,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 
   document.getElementById('btnExport').addEventListener('click', function(){
     var all = [];
-    state.snapshots.forEach(function(s){ all = all.concat(s.rows); });
+    (state.allSnaps||state.snapshots).forEach(function(s){ all = all.concat(s.rows); });
     var blob = new Blob([JSON.stringify(all, null, 2)], {type:'application/json'});
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
