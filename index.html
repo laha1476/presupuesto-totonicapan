@@ -1788,22 +1788,45 @@ input[type="search"],#searchBox{padding-right:42px !important;}
       return [];
     }
     try{
-      // Se lee en páginas de 1000 filas para evitar "statement timeout" con tablas grandes.
-      var PAGE = 1000, allRows = [], useId = true;
-      for(var from = 0; from < 100000; from += PAGE){
+      // Se lee en páginas de 1000 filas (evita "statement timeout"), pero en PARALELO:
+      // primero se cuenta el total y luego se piden varias páginas a la vez (antes era una tras otra).
+      var PAGE = 1000, CONC = 5, allRows = [], useId = true;
+      async function fetchPage(from){
         var q = supabaseClient.from(TABLE).select('*').order('period_end', {ascending:true});
         if(useId) q = q.order('id', {ascending:true});
         var r = await q.range(from, from + PAGE - 1);
-        if(r.error && useId && /\bid\b/i.test(r.error.message||'')){ useId = false; from -= PAGE; continue; }
+        if(r.error && useId && /\bid\b/i.test(r.error.message||'')){ useId = false; return fetchPage(from); }
         if(r.error){
           // un reintento por si fue un timeout momentáneo
           await new Promise(function(ok){ setTimeout(ok, 1500); });
           r = await q.range(from, from + PAGE - 1);
           if(r.error) throw r.error;
         }
-        var chunk = r.data || [];
-        allRows = allRows.concat(chunk);
-        if(chunk.length < PAGE) break;
+        return r.data || [];
+      }
+      var total = null;
+      try{
+        var cnt = await supabaseClient.from(TABLE).select('*', {count:'exact', head:true});
+        if(!cnt.error && typeof cnt.count === 'number') total = cnt.count;
+      }catch(_){ total = null; }
+      if(total === null){
+        // sin conteo: lectura secuencial como antes
+        for(var from = 0; from < 100000; from += PAGE){
+          var chunk = await fetchPage(from);
+          allRows = allRows.concat(chunk);
+          if(chunk.length < PAGE) break;
+        }
+      } else {
+        var starts = [];
+        for(var f = 0; f < total; f += PAGE) starts.push(f);
+        var pages = new Array(starts.length), next = 0;
+        await Promise.all(Array.apply(null, Array(Math.min(CONC, starts.length))).map(async function(){
+          while(true){
+            var i = next++; if(i >= starts.length) return;
+            pages[i] = await fetchPage(starts[i]);
+          }
+        }));
+        pages.forEach(function(p){ allRows = allRows.concat(p || []); });
       }
       var res = { data: allRows };
       var byPeriod = {};
@@ -3495,7 +3518,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
       var r=new FileReader();
       r.onload=function(ev){
         try{
-          var wb=XLSX.read(new Uint8Array(ev.target.result),{type:'array'});
+          var wb=XLSX.read(new Uint8Array(ev.target.result),{type:'array',dense:true,cellStyles:false,cellNF:false,cellHTML:false,cellFormula:false,sheetStubs:false,sheets:0});
           var ws=wb.Sheets[wb.SheetNames[0]];
           var rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:''});
           var result=parseExcelSicoin(rows);
@@ -3869,7 +3892,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     reader.onload = function(ev){
       try{
         var data = new Uint8Array(ev.target.result);
-        var wb = XLSX.read(data, {type:'array'});
+        var wb = XLSX.read(data, {type:'array',dense:true,cellStyles:false,cellNF:false,cellHTML:false,cellFormula:false,sheetStubs:false,sheets:0});
         var ws = wb.Sheets[wb.SheetNames[0]];
         var rows = XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:''});
         var result = parseExcelSicoin(rows);
