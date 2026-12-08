@@ -340,6 +340,15 @@ details.subp .inner{padding-left:16px;border-left:2px solid var(--rule);margin-l
 .obra-row .nm{color:var(--text);}
 .obra-row .nm .code{font-family:var(--mono);color:var(--text-faint);margin-right:5px;}
 .obra-row .num{font-family:var(--mono);text-align:right;color:var(--text-soft);}
+.rg-controls{margin-top:-4px;}
+.rg-controls #rgQ{flex:1 1 380px;min-width:260px;}
+.rg-chk{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-soft);cursor:pointer;white-space:nowrap;}
+.rg-sum{margin:6px 0 14px;padding:12px 14px;background:var(--paper-2);border:1px solid var(--rule);border-radius:10px;}
+.rg-sum .rg-head{font-size:12.5px;color:var(--text-soft);margin-bottom:8px;}
+.rg-sum .rg-tot{display:flex;flex-wrap:wrap;gap:18px;margin-bottom:8px;}
+.rg-sum .rg-tot div{font-size:10px;text-transform:uppercase;letter-spacing:.03em;color:var(--text-faint);}
+.rg-sum .rg-tot b{display:block;font-family:var(--mono);font-size:15px;color:var(--ink);text-transform:none;}
+.rg-sum .rg-warn{font-size:11px;color:var(--text-faint);margin-top:6px;}
 .renglon-toggle{cursor:pointer;font-family:var(--mono);font-size:10px;color:var(--gold);margin-left:6px;white-space:nowrap;}
 .renglon-toggle:hover{text-decoration:underline;}
 .renglon-detail{display:none;margin:4px 0 10px 18px;padding:8px 10px;background:var(--paper-2);border:1px solid var(--rule);border-radius:8px;overflow-x:auto;}
@@ -651,6 +660,12 @@ input[type="search"],#searchBox{padding-right:42px !important;}
         <span class="chip" data-filter="en_ejecucion">En ejecución</span>
         <span class="chip" data-filter="completado">Ejecución ≥99.5%</span>
       </div>
+      <div class="controls rg-controls">
+        <input type="text" id="rgQ" placeholder="Buscar renglón: código o descripción (ej. 011, 122, aguinaldo; varios separados por coma)">
+        <label class="rg-chk"><input type="checkbox" id="rgDisp"> Solo con saldo disponible &gt; 0</label>
+        <label class="rg-chk"><input type="checkbox" id="rgDev"> Solo con saldo por devengar &gt; 0</label>
+      </div>
+      <div id="rgSummary"></div>
       <div class="tree-legend">
         <span>Obra</span>
         <span>Vigente<span class="th-sub">presupuesto total</span></span>
@@ -851,7 +866,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   var isConfigured = /^https:\/\/.+\.supabase\.co/.test(SUPABASE_URL) && SUPABASE_ANON_KEY.length > 20;
   var supabaseClient = (isConfigured && window.supabase) ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
-  var state = { allSnaps: [], years: [], year: null, snapshots: [], selectedPeriod: null, filter:'todos', q:'', view:'resumen', sortKey:'pct', sortDir:'desc' };
+  var state = { allSnaps: [], years: [], year: null, snapshots: [], selectedPeriod: null, filter:'todos', q:'', rgq:'', rgDisp:false, rgDev:false, view:'resumen', sortKey:'pct', sortDir:'desc' };
   window.__printRegistry = [];
 
   function setConfigBanner(msg){
@@ -1915,6 +1930,78 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   var chartProgramas;
 
   /* ============ OBRAS view: stat band, pending table, tree ============ */
+  /* ===== Búsqueda por renglón ===== */
+  function rgNorm(t){ return String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,''); }
+  function rgToks(){
+    return rgNorm(state.rgq||'').split(/[,;]+/).map(function(t){return t.trim();}).filter(Boolean);
+  }
+  function rgActive(){ return !!(rgToks().length || state.rgDisp || state.rgDev); }
+  function rgLineMatch(r){
+    if(state.rgDisp && !(r.saldoDisponible>0)) return false;
+    if(state.rgDev && !(r.saldoPorDevengar>0)) return false;
+    var toks = rgToks();
+    if(!toks.length) return true;
+    var code = String(r.codigo||''), name = rgNorm(r.nombre);
+    return toks.some(function(t){
+      if(/^\d+$/.test(t)) return code===('000'+t).slice(-3);
+      return name.indexOf(t)!==-1 || rgNorm(r.clasificador).indexOf(t)!==-1;
+    });
+  }
+  // En modo renglón, la obra se muestra con solo los renglones coincidentes y sus sumas
+  function viewObra(o){
+    if(!rgActive()) return o;
+    var lines = (o.renglones||[]).filter(rgLineMatch);
+    if(!lines.length) return null;
+    var c = Object.assign({}, o, { renglones: lines, _rg:true, _rgOf:(o.renglones||[]).length });
+    ['vigente','devengado','saldoDisponible','saldoPorDevengar'].forEach(function(f){
+      c[f] = lines.reduce(function(a,r){ return a+(r[f]||0); },0);
+    });
+    return c;
+  }
+  function visibleObras(arr){ return (arr||[]).filter(obraMatches).map(viewObra).filter(Boolean); }
+  function nodeObras(node){
+    var out=[];
+    (function walk(n){
+      if(n.subprogramas) n.subprogramas.forEach(walk);
+      if(n.proyectos) n.proyectos.forEach(walk);
+      if(n.actividades) n.actividades.forEach(function(a){ out=out.concat(visibleObras(a.obras)); });
+      if(n.obras) out=out.concat(visibleObras(n.obras));
+    })(node);
+    return out;
+  }
+  function sumObras(arr){
+    var t={vigente:0,devengado:0,saldoDisponible:0,saldoPorDevengar:0};
+    arr.forEach(function(o){ Object.keys(t).forEach(function(f){ t[f]+=(o[f]||0); }); });
+    return t;
+  }
+  function renderRgSummary(s){
+    var el=document.getElementById('rgSummary'); if(!el) return;
+    if(!rgActive()){ el.innerHTML=''; return; }
+    var obras=[], progs=0, sinDet=0;
+    s.programas.forEach(function(p){ var os=nodeObras(p); if(os.length){ progs++; obras=obras.concat(os); } });
+    // obras que cumplen los otros filtros pero no traen detalle de renglones
+    s.programas.forEach(function(p){ (function walk(n){
+      if(n.subprogramas) n.subprogramas.forEach(walk); if(n.proyectos) n.proyectos.forEach(walk);
+      if(n.actividades) n.actividades.forEach(function(a){ a.obras.filter(obraMatches).forEach(function(o){ if(!(o.renglones||[]).length) sinDet++; }); });
+      if(n.obras) n.obras.filter(obraMatches).forEach(function(o){ if(!(o.renglones||[]).length) sinDet++; });
+    })(p); });
+    var t=sumObras(obras), nl=obras.reduce(function(a,o){return a+o.renglones.length;},0);
+    var by={}; obras.forEach(function(o){ o.renglones.forEach(function(r){
+      var b=by[r.codigo]||(by[r.codigo]={codigo:r.codigo,nombre:r.nombre,vigente:0,devengado:0,saldoDisponible:0,saldoPorDevengar:0,obras:0});
+      b.vigente+=r.vigente||0; b.devengado+=r.devengado||0; b.saldoDisponible+=r.saldoDisponible||0; b.saldoPorDevengar+=r.saldoPorDevengar||0; b.obras++;
+    }); });
+    var codes=Object.keys(by).sort();
+    var tbl='';
+    if(codes.length>1){
+      tbl='<div style="overflow-x:auto"><table class="renglon-table"><thead><tr><th>Renglón</th><th>Descripción</th><th class="num">Obras</th><th class="num">Vigente</th><th class="num">Devengado</th><th class="num">Saldo por dev.</th><th class="num">Saldo disp.</th></tr></thead><tbody>'+
+        codes.slice(0,40).map(function(c){ var b=by[c]; return '<tr><td class="mono">'+esc(b.codigo)+'</td><td>'+esc(b.nombre)+'</td><td class="num">'+b.obras+'</td><td class="num">'+fmtQ(b.vigente)+'</td><td class="num">'+fmtQ(b.devengado)+'</td><td class="num">'+fmtQ(b.saldoPorDevengar)+'</td><td class="num saldo-disp">'+fmtQ(b.saldoDisponible)+'</td></tr>'; }).join('')+
+        '</tbody></table></div>'+(codes.length>40?'<div class="rg-warn">Se muestran 40 de '+codes.length+' renglones.</div>':'');
+    }
+    var cond=[]; if(rgToks().length) cond.push('renglón «'+esc(state.rgq.trim())+'»'); if(state.rgDisp) cond.push('saldo disponible &gt; 0'); if(state.rgDev) cond.push('saldo por devengar &gt; 0');
+    el.innerHTML = '<div class="rg-sum"><div class="rg-head"><b>'+nl+'</b> '+(nl===1?'renglón':'renglones')+' en <b>'+obras.length+'</b> '+(obras.length===1?'obra':'obras')+' de <b>'+progs+'</b> '+(progs===1?'programa':'programas')+' · '+cond.join(' · ')+'</div>'+
+      '<div class="rg-tot"><div>Vigente<b>'+fmtQ(t.vigente)+'</b></div><div>Devengado<b>'+fmtQ(t.devengado)+'</b></div><div>Saldo por devengar<span style="text-transform:none"> (comprometido)</span><b>'+fmtQ(t.saldoPorDevengar)+'</b></div><div>Saldo disponible<b class="saldo-disp">'+fmtQ(t.saldoDisponible)+'</b></div></div>'+tbl+
+      (sinDet?'<div class="rg-warn">'+sinDet+' '+(sinDet===1?'obra no trae':'obras no traen')+' detalle de renglones en este corte y no puede'+(sinDet===1?'':'n')+' aparecer en esta búsqueda.</div>':'')+'</div>';
+  }
   function obraMatches(o){
     if(state.filter!=='todos' && o.estado!==state.filter) return false;
     if(state.q){
@@ -1996,14 +2083,14 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   }
   function renderObraRow(o, ctx){
     var rCount = (o.renglones||[]).length;
-    var toggle = rCount ? ' <span class="renglon-toggle">▸ '+rCount+' '+(rCount===1?'renglón':'renglones')+'</span>' : '';
+    var toggle = rCount ? ' <span class="renglon-toggle">'+(o._rg?'▾ '+rCount+(o._rgOf&&o._rgOf!==rCount?' de '+o._rgOf:'')+' '+((o._rgOf||rCount)===1?'renglón':'renglones'):'▸ '+rCount+' '+(rCount===1?'renglón':'renglones'))+'</span>' : '';
     var printBtn = '';
     if(rCount){
       var idx = window.__printRegistry.length;
       window.__printRegistry.push({ obra:o, ctx:ctx });
       printBtn = ' <button type="button" class="print-renglones-btn" data-print-idx="'+idx+'" title="Imprimir detalle de renglones">🖶 Imprimir</button>';
     }
-    var detail = rCount ? '<div class="renglon-detail">'+renderRenglonTable(o.renglones)+printBtn+'</div>' : '';
+    var detail = rCount ? '<div class="renglon-detail'+(o._rg?' open':'')+'">'+renderRenglonTable(o.renglones)+printBtn+'</div>' : '';
     return '<div class="obra-row-wrap">'+
       '<div class="obra-row">'+
         '<div class="nm"><span class="code">'+esc(o.codigo)+'</span>'+esc(o.nombre)+toggle+'</div>'+
@@ -2016,23 +2103,25 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     '</div>';
   }
   function renderProyecto(proy, ctx){
-    var blocks = '';
+    var blocks = '', vis = [];
     if(proy.actividades){
       proy.actividades.forEach(function(a){
-        var visible = a.obras.filter(obraMatches);
+        var visible = visibleObras(a.obras);
         if(!visible.length) return;
+        vis = vis.concat(visible);
         var actCtx = Object.assign({}, ctx, { proyecto: proy.codigo+' — '+proy.nombre, actividad: a.codigo+' — '+a.nombre });
         blocks += '<div class="acti-label">'+esc(a.codigo)+' · '+esc(a.nombre)+'</div>'+
           visible.map(function(o){ return renderObraRow(o, actCtx); }).join('');
       });
     } else if(proy.obras){
-      var visible = proy.obras.filter(obraMatches);
+      var visible = visibleObras(proy.obras);
+      vis = vis.concat(visible);
       var proyCtx = Object.assign({}, ctx, { proyecto: proy.codigo+' — '+proy.nombre, actividad: null });
       blocks += visible.map(function(o){ return renderObraRow(o, proyCtx); }).join('');
     }
     if(!blocks) return '';
     return '<div class="proy"><div class="head"><span class="code">'+esc(proy.codigo)+'</span><span class="name">'+esc(proy.nombre)+'</span>'+
-      '<span class="figs">Vigente '+fmtCompact(proy.vigente)+' · Devengado '+fmtCompact(proy.devengado)+'</span></div>'+blocks+'</div>';
+      '<span class="figs">'+(function(){ var t=rgActive()?sumObras(vis):proy; return 'Vigente '+fmtCompact(t.vigente)+' · Devengado '+fmtCompact(t.devengado)+(rgActive()?' · Disp. '+fmtCompact(t.saldoDisponible):''); })()+'</span></div>'+blocks+'</div>';
   }
   function renderSubprograma(sp, ctx){
     var subCtx = Object.assign({}, ctx, { subprograma: sp.codigo+' — '+sp.nombre });
@@ -2044,9 +2133,11 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     var progCtx = { programa: p.codigo+' — '+p.nombre };
     var html = p.subprogramas.map(function(sp){ return renderSubprograma(sp, progCtx); }).join('');
     if(!html.trim()) return '';
-    return '<details class="prog"><summary><span class="arrow">▸</span>'+
+    var pt = rgActive() ? sumObras(nodeObras(p)) : null;
+    return '<details class="prog"'+(rgActive()?' open':'')+'><summary><span class="arrow">▸</span>'+
       '<span class="name"><span class="code">'+esc(p.codigo)+'</span>'+esc(p.nombre)+'</span>'+
-      '<span class="figs"><span>Vigente '+fmtCompact(p.vigente)+'</span><span>'+fmtPct(p.pctEjecucion)+' ejecutado</span></span>'+
+      (pt ? '<span class="figs"><span>Vigente '+fmtCompact(pt.vigente)+'</span><span>Devengado '+fmtCompact(pt.devengado)+'</span><span>Disp. '+fmtCompact(pt.saldoDisponible)+'</span></span>'
+          : '<span class="figs"><span>Vigente '+fmtCompact(p.vigente)+'</span><span>'+fmtPct(p.pctEjecucion)+' ejecutado</span></span>')+
       '</summary><div class="inner">'+html+'</div></details>';
   }
   function renderTree(){
@@ -2056,6 +2147,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     if(!s){ el.innerHTML = '<div class="empty">Todavía no hay ningún corte registrado. Pega el primer JSON abajo en "Registrar corte semanal".</div>'; document.getElementById('progCount').textContent=''; return; }
     var html = s.programas.map(renderPrograma).join('');
     el.innerHTML = html.trim() ? html : '<div class="empty">Sin resultados para este filtro/búsqueda.</div>';
+    renderRgSummary(s);
     document.getElementById('progCount').textContent = s.programas.length + ' programas';
   }
 
@@ -3704,6 +3796,9 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     document.addEventListener('keydown', function(e){ if(e.key==='Escape') document.body.classList.remove('nav-open'); });
   })();
 
+  document.getElementById('rgQ').addEventListener('input', function(e){ state.rgq = e.target.value; renderTree(); });
+  document.getElementById('rgDisp').addEventListener('change', function(e){ state.rgDisp = e.target.checked; renderTree(); });
+  document.getElementById('rgDev').addEventListener('change', function(e){ state.rgDev = e.target.checked; renderTree(); });
   document.getElementById('searchBox').addEventListener('input', function(e){ state.q = e.target.value.trim().toLowerCase(); renderTree(); });
   document.getElementById('tree').addEventListener('click', function(e){
     var t = e.target.closest('.renglon-toggle');
