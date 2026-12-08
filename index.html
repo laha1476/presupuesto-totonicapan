@@ -342,6 +342,17 @@ details.subp .inner{padding-left:16px;border-left:2px solid var(--rule);margin-l
 .obra-row .num{font-family:var(--mono);text-align:right;color:var(--text-soft);}
 .rg-controls{margin-top:-4px;}
 .rg-controls #rgQ{flex:1 1 380px;min-width:260px;}
+.fin-dd{position:relative;}
+.fin-btn{font-family:var(--sans);font-size:12.5px;padding:9px 14px;border:1px solid var(--rule-strong,var(--rule));border-radius:8px;background:var(--card);color:var(--ink);cursor:pointer;white-space:nowrap;}
+.fin-btn.on{background:var(--ink);color:#fff;}
+.fin-pop{display:none;position:absolute;z-index:30;top:calc(100% + 6px);left:0;width:min(520px,92vw);max-height:340px;overflow:auto;background:var(--card);border:1px solid var(--rule-strong,var(--rule));border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:8px;}
+.fin-pop.open{display:block;}
+.fin-pop .fin-top{display:flex;justify-content:space-between;align-items:center;padding:2px 4px 8px;font-size:11px;color:var(--text-faint);}
+.fin-pop .fin-top a{color:var(--gold);cursor:pointer;}
+.fin-item{display:flex;align-items:center;gap:8px;padding:6px 6px;border-top:1px dashed var(--rule);font-size:12.5px;}
+.fin-item .fcode{font-family:var(--mono);font-size:11.5px;color:var(--text-soft);white-space:nowrap;}
+.fin-item input[type=text]{flex:1;min-width:120px;font-size:12px;padding:4px 7px;border:1px solid var(--rule);border-radius:6px;background:var(--paper-2);color:var(--ink);}
+.fin-item .fcnt{font-size:10.5px;color:var(--text-faint);white-space:nowrap;}
 .rg-chk{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-soft);cursor:pointer;white-space:nowrap;}
 .rg-sum{margin:6px 0 14px;padding:12px 14px;background:var(--paper-2);border:1px solid var(--rule);border-radius:10px;}
 .rg-sum .rg-head{font-size:12.5px;color:var(--text-soft);margin-bottom:8px;}
@@ -662,6 +673,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
       </div>
       <div class="controls rg-controls">
         <input type="text" id="rgQ" placeholder="Buscar renglón: código o descripción (ej. 011, 122, aguinaldo; varios separados por coma)">
+        <div class="fin-dd" id="finDd"><button type="button" id="finBtn" class="fin-btn">Financiamiento ▾</button><div class="fin-pop" id="finPop"></div></div>
         <label class="rg-chk"><input type="checkbox" id="rgDisp"> Solo con saldo disponible &gt; 0</label>
         <label class="rg-chk"><input type="checkbox" id="rgDev"> Solo con saldo por devengar &gt; 0</label>
       </div>
@@ -866,7 +878,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   var isConfigured = /^https:\/\/.+\.supabase\.co/.test(SUPABASE_URL) && SUPABASE_ANON_KEY.length > 20;
   var supabaseClient = (isConfigured && window.supabase) ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
-  var state = { allSnaps: [], years: [], year: null, snapshots: [], selectedPeriod: null, filter:'todos', q:'', rgq:'', rgDisp:false, rgDev:false, view:'resumen', sortKey:'pct', sortDir:'desc' };
+  var state = { allSnaps: [], years: [], year: null, snapshots: [], selectedPeriod: null, filter:'todos', q:'', rgq:'', rgDisp:false, rgDev:false, finSel:{}, view:'resumen', sortKey:'pct', sortDir:'desc' };
   window.__printRegistry = [];
 
   function setConfigBanner(msg){
@@ -1935,10 +1947,15 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   function rgToks(){
     return rgNorm(state.rgq||'').split(/[,;]+/).map(function(t){return t.trim();}).filter(Boolean);
   }
-  function rgActive(){ return !!(rgToks().length || state.rgDisp || state.rgDev); }
+  function finSelKeys(){ return Object.keys(state.finSel||{}).filter(function(k){return state.finSel[k];}); }
+  function finNames(){ try{ return JSON.parse(localStorage.getItem('fin_names')||'{}')||{}; }catch(_){ return {}; } }
+  function finName(c){ return (finNames()[c]||'').trim(); }
+  function finLabel(c){ var n=finName(c); return n ? c+' — '+n : c; }
+  function rgActive(){ return !!(rgToks().length || state.rgDisp || state.rgDev || finSelKeys().length); }
   function rgLineMatch(r){
     if(state.rgDisp && !(r.saldoDisponible>0)) return false;
     if(state.rgDev && !(r.saldoPorDevengar>0)) return false;
+    var fs=finSelKeys(); if(fs.length && fs.indexOf(r.clasificador||'')===-1) return false;
     var toks = rgToks();
     if(!toks.length) return true;
     var code = String(r.codigo||''), name = rgNorm(r.nombre);
@@ -1974,6 +1991,25 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     arr.forEach(function(o){ Object.keys(t).forEach(function(f){ t[f]+=(o[f]||0); }); });
     return t;
   }
+  var __finSig='';
+  function buildFinList(s){
+    var pop=document.getElementById('finPop'); if(!pop||!s) return;
+    var cnt={}; s.programas.forEach(function(p){ (function walk(n){
+      if(n.subprogramas) n.subprogramas.forEach(walk); if(n.proyectos) n.proyectos.forEach(walk);
+      var arr=[]; if(n.actividades) n.actividades.forEach(function(a){arr=arr.concat(a.obras||[]);}); if(n.obras) arr=arr.concat(n.obras);
+      arr.forEach(function(o){ (o.renglones||[]).forEach(function(r){ if(r.clasificador) cnt[r.clasificador]=(cnt[r.clasificador]||0)+1; }); });
+    })(p); });
+    var codes=Object.keys(cnt).sort();
+    var sig=codes.join('|')+'#'+finSelKeys().join('|');
+    if(sig===__finSig) return; __finSig=sig;
+    var nm=finNames();
+    pop.innerHTML='<div class="fin-top"><span>Marca uno o varios. Escribe el nombre a la derecha del código (se guarda en este navegador).</span><a id="finClear">Quitar todos</a></div>'+
+      (codes.length? codes.map(function(c){ return '<label class="fin-item"><input type="checkbox" data-fin="'+esc(c)+'"'+(state.finSel[c]?' checked':'')+'><span class="fcode">'+esc(c)+'</span>'+
+        '<input type="text" data-finname="'+esc(c)+'" placeholder="Nombre (ej. Funcionamiento)" value="'+esc(nm[c]||'')+'"><span class="fcnt">'+cnt[c]+' renglones</span></label>'; }).join('')
+        : '<div class="fin-item">No hay renglones con clasificador en este corte.</div>');
+    var k=finSelKeys().length, b=document.getElementById('finBtn');
+    b.classList.toggle('on',k>0); b.textContent=(k? 'Financiamiento ('+k+')':'Financiamiento')+' ▾';
+  }
   function renderRgSummary(s){
     var el=document.getElementById('rgSummary'); if(!el) return;
     if(!rgActive()){ el.innerHTML=''; return; }
@@ -1997,7 +2033,11 @@ input[type="search"],#searchBox{padding-right:42px !important;}
         codes.slice(0,40).map(function(c){ var b=by[c]; return '<tr><td class="mono">'+esc(b.codigo)+'</td><td>'+esc(b.nombre)+'</td><td class="num">'+b.obras+'</td><td class="num">'+fmtQ(b.vigente)+'</td><td class="num">'+fmtQ(b.devengado)+'</td><td class="num">'+fmtQ(b.saldoPorDevengar)+'</td><td class="num saldo-disp">'+fmtQ(b.saldoDisponible)+'</td></tr>'; }).join('')+
         '</tbody></table></div>'+(codes.length>40?'<div class="rg-warn">Se muestran 40 de '+codes.length+' renglones.</div>':'');
     }
-    var cond=[]; if(rgToks().length) cond.push('renglón «'+esc(state.rgq.trim())+'»'); if(state.rgDisp) cond.push('saldo disponible &gt; 0'); if(state.rgDev) cond.push('saldo por devengar &gt; 0');
+    var fby={}; obras.forEach(function(o){ o.renglones.forEach(function(r){ var k=r.clasificador||'(sin clasificador)'; var b=fby[k]||(fby[k]={v:0,d:0,pd:0,sd:0}); b.v+=r.vigente||0; b.d+=r.devengado||0; b.pd+=r.saldoPorDevengar||0; b.sd+=r.saldoDisponible||0; }); });
+    var fk=Object.keys(fby).sort();
+    if(fk.length>1) tbl+='<div style="overflow-x:auto;margin-top:10px"><table class="renglon-table"><thead><tr><th>Financiamiento</th><th class="num">Vigente</th><th class="num">Devengado</th><th class="num">Saldo por dev.</th><th class="num">Saldo disp.</th></tr></thead><tbody>'+
+      fk.map(function(k){ var b=fby[k]; return '<tr><td>'+esc(finLabel(k))+'</td><td class="num">'+fmtQ(b.v)+'</td><td class="num">'+fmtQ(b.d)+'</td><td class="num">'+fmtQ(b.pd)+'</td><td class="num saldo-disp">'+fmtQ(b.sd)+'</td></tr>'; }).join('')+'</tbody></table></div>';
+    var cond=[]; if(rgToks().length) cond.push('renglón «'+esc(state.rgq.trim())+'»'); if(state.rgDisp) cond.push('saldo disponible &gt; 0'); if(state.rgDev) cond.push('saldo por devengar &gt; 0'); if(finSelKeys().length) cond.push('financiamiento: '+finSelKeys().map(function(c){return esc(finLabel(c));}).join(' | '));
     el.innerHTML = '<div class="rg-sum"><div class="rg-head"><b>'+nl+'</b> '+(nl===1?'renglón':'renglones')+' en <b>'+obras.length+'</b> '+(obras.length===1?'obra':'obras')+' de <b>'+progs+'</b> '+(progs===1?'programa':'programas')+' · '+cond.join(' · ')+'</div>'+
       '<div class="rg-tot"><div>Vigente<b>'+fmtQ(t.vigente)+'</b></div><div>Devengado<b>'+fmtQ(t.devengado)+'</b></div><div>Saldo por devengar<span style="text-transform:none"> (comprometido)</span><b>'+fmtQ(t.saldoPorDevengar)+'</b></div><div>Saldo disponible<b class="saldo-disp">'+fmtQ(t.saldoDisponible)+'</b></div></div>'+tbl+
       (sinDet?'<div class="rg-warn">'+sinDet+' '+(sinDet===1?'obra no trae':'obras no traen')+' detalle de renglones en este corte y no puede'+(sinDet===1?'':'n')+' aparecer en esta búsqueda.</div>':'')+'</div>';
@@ -2061,7 +2101,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     var rows = segments.map(function(seg){
       var c = seg.color;
       var itemRows = seg.items.map(function(r){
-        return '<tr style="background:'+c.bg+';border-left:5px solid '+c.border+';" title="'+esc(c.label)+'"><td class="mono">'+esc(r.codigo)+'</td><td class="mono">'+esc(r.clasificador)+'</td>'+
+        return '<tr style="background:'+c.bg+';border-left:5px solid '+c.border+';" title="'+esc(c.label)+'"><td class="mono">'+esc(r.codigo)+'</td><td class="mono">'+esc(r.clasificador)+(finName(r.clasificador)?'<br><span style="font-family:var(--sans);color:var(--text-soft)">'+esc(finName(r.clasificador))+'</span>':'')+'</td>'+
           '<td>'+esc(r.nombre)+'</td><td class="mono">'+esc(r.grupoGasto||'')+'</td>'+
           '<td class="num">'+fmtQ(r.vigente)+'</td><td class="num">'+fmtQ(r.devengado)+'</td>'+
           '<td class="num saldo-disp">'+fmtQ(r.saldoDisponible)+'</td><td class="num">'+fmtQ(r.saldoPorDevengar)+'</td></tr>';
@@ -2147,6 +2187,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     if(!s){ el.innerHTML = '<div class="empty">Todavía no hay ningún corte registrado. Pega el primer JSON abajo en "Registrar corte semanal".</div>'; document.getElementById('progCount').textContent=''; return; }
     var html = s.programas.map(renderPrograma).join('');
     el.innerHTML = html.trim() ? html : '<div class="empty">Sin resultados para este filtro/búsqueda.</div>';
+    buildFinList(s);
     renderRgSummary(s);
     document.getElementById('progCount').textContent = s.programas.length + ' programas';
   }
@@ -3796,6 +3837,17 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     document.addEventListener('keydown', function(e){ if(e.key==='Escape') document.body.classList.remove('nav-open'); });
   })();
 
+  (function(){
+    var btn=document.getElementById('finBtn'), pop=document.getElementById('finPop');
+    btn.addEventListener('click',function(e){ e.stopPropagation(); pop.classList.toggle('open'); });
+    document.addEventListener('click',function(e){ if(!e.target.closest('#finDd')) pop.classList.remove('open'); });
+    pop.addEventListener('change',function(e){
+      var t=e.target;
+      if(t.dataset && t.dataset.fin!==undefined){ state.finSel[t.dataset.fin]=t.checked; __finSig=''; renderTree(); }
+      else if(t.dataset && t.dataset.finname!==undefined){ var n=finNames(); n[t.dataset.finname]=t.value.trim(); try{localStorage.setItem('fin_names',JSON.stringify(n));}catch(_){} renderTree(); }
+    });
+    pop.addEventListener('click',function(e){ if(e.target.id==='finClear'){ state.finSel={}; __finSig=''; renderTree(); pop.classList.add('open'); } });
+  })();
   document.getElementById('rgQ').addEventListener('input', function(e){ state.rgq = e.target.value; renderTree(); });
   document.getElementById('rgDisp').addEventListener('change', function(e){ state.rgDisp = e.target.checked; renderTree(); });
   document.getElementById('rgDev').addEventListener('change', function(e){ state.rgDev = e.target.checked; renderTree(); });
