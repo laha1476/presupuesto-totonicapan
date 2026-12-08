@@ -349,6 +349,10 @@ details.subp .inner{padding-left:16px;border-left:2px solid var(--rule);margin-l
 .fin-pop.open{display:block;}
 .fin-pop .fin-top{display:flex;justify-content:space-between;align-items:center;padding:2px 4px 8px;font-size:11px;color:var(--text-faint);}
 .fin-pop .fin-top a{color:var(--gold);cursor:pointer;}
+.ftag{display:inline-block;font-family:var(--sans);font-size:9.5px;font-weight:600;padding:1px 7px;border-radius:99px;margin-left:6px;white-space:nowrap;vertical-align:middle;}
+.ftag.f{background:#E3EEF9;color:#1F4E8C;}
+.ftag.i{background:#E4F3E8;color:#2B7A45;}
+.fin-top .fin-q{display:flex;gap:10px;}
 .fin-item{display:flex;align-items:center;gap:8px;padding:6px 6px;border-top:1px dashed var(--rule);font-size:12.5px;}
 .fin-item .fcode{font-family:var(--mono);font-size:11.5px;color:var(--text-soft);white-space:nowrap;}
 .fin-item input[type=text]{flex:1;min-width:120px;font-size:12px;padding:4px 7px;border:1px solid var(--rule);border-radius:6px;background:var(--paper-2);color:var(--ink);}
@@ -1948,8 +1952,23 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     return rgNorm(state.rgq||'').split(/[,;]+/).map(function(t){return t.trim();}).filter(Boolean);
   }
   function finSelKeys(){ return Object.keys(state.finSel||{}).filter(function(k){return state.finSel[k];}); }
-  function finNames(){ try{ return JSON.parse(localStorage.getItem('fin_names')||'{}')||{}; }catch(_){ return {}; } }
+  var FIN_DEFAULT = {
+    '21-0101-0001':'IVA Paz','22-0101-0001':'Situado Constitucional','29-0101-0002':'Circulación de Vehículos','29-0101-0003':'Petróleo',
+    '31-0151-0001':'Ingresos Propios Municipales','32-0101-0003':'SC IVA Paz (Funcionamiento)','32-0101-0004':'SC Situado Constitucional (Funcionamiento)',
+    '32-0101-0006':'SC Vehículos (Funcionamiento)','32-0101-0014':'SC IVA Paz (Inversión)','32-0101-0015':'SC Situado Constitucional (Inversión)',
+    '32-0101-0017':'SC Vehículos (Inversión)','32-0101-0018':'SC Petróleo (Inversión)','32-0151-0001':'SC Ingresos Propios Municipales'
+    // Pendientes de nombre: 29-0101-0001, 31-0101-0004, 31-0101-0014, 31-3101-0002, 32-0101-0005, 32-0101-0012, 32-0101-0016, 32-0101-0024
+  };
+  function finNames(){ var o={}; try{ o=JSON.parse(localStorage.getItem('fin_names')||'{}')||{}; }catch(_){ o={}; }
+    var r=Object.assign({},FIN_DEFAULT); Object.keys(o).forEach(function(k){ if(o[k]) r[k]=o[k]; }); return r; }
   function finName(c){ return (finNames()[c]||'').trim(); }
+  // Tipo de gasto por código de financiamiento (F = funcionamiento, I = inversión); el resto queda sin clasificar
+  var FIN_TIPO = {
+    '31-0151-0001':'F','32-0101-0003':'F','32-0101-0004':'F','32-0101-0006':'F','32-0151-0001':'F',
+    '29-0101-0003':'I','32-0101-0014':'I','32-0101-0015':'I','32-0101-0017':'I','32-0101-0018':'I'
+  };
+  function finTipo(c){ return FIN_TIPO[c]||''; }
+  function finTag(c){ var t=finTipo(c); return t==='F'?'<span class="ftag f">Funcionamiento</span>':(t==='I'?'<span class="ftag i">Inversión</span>':''); }
   function finLabel(c){ var n=finName(c); return n ? c+' — '+n : c; }
   function rgActive(){ return !!(rgToks().length || state.rgDisp || state.rgDev || finSelKeys().length); }
   function rgLineMatch(r){
@@ -2003,9 +2022,9 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     var sig=codes.join('|')+'#'+finSelKeys().join('|');
     if(sig===__finSig) return; __finSig=sig;
     var nm=finNames();
-    pop.innerHTML='<div class="fin-top"><span>Marca uno o varios. Escribe el nombre a la derecha del código (se guarda en este navegador).</span><a id="finClear">Quitar todos</a></div>'+
-      (codes.length? codes.map(function(c){ return '<label class="fin-item"><input type="checkbox" data-fin="'+esc(c)+'"'+(state.finSel[c]?' checked':'')+'><span class="fcode">'+esc(c)+'</span>'+
-        '<input type="text" data-finname="'+esc(c)+'" placeholder="Nombre (ej. Funcionamiento)" value="'+esc(nm[c]||'')+'"><span class="fcnt">'+cnt[c]+' renglones</span></label>'; }).join('')
+    pop.innerHTML='<div class="fin-top"><span>Marca uno o varios. Los códigos sin nombre quedan pendientes; puedes escribirlo a la derecha (se guarda en este navegador).</span><span class="fin-q"><a data-fintipo="F">Solo funcionamiento</a><a data-fintipo="I">Solo inversión</a><a id="finClear">Quitar todos</a></span></div>'+
+      (codes.length? codes.map(function(c){ return '<label class="fin-item"><input type="checkbox" data-fin="'+esc(c)+'"'+(state.finSel[c]?' checked':'')+'><span class="fcode">'+esc(c)+'</span>'+finTag(c)+
+        '<input type="text" data-finname="'+esc(c)+'" placeholder="Pendiente de nombre" value="'+esc(nm[c]||'')+'"><span class="fcnt">'+cnt[c]+' renglones</span></label>'; }).join('')
         : '<div class="fin-item">No hay renglones con clasificador en este corte.</div>');
     var k=finSelKeys().length, b=document.getElementById('finBtn');
     b.classList.toggle('on',k>0); b.textContent=(k? 'Financiamiento ('+k+')':'Financiamiento')+' ▾';
@@ -2036,7 +2055,12 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     var fby={}; obras.forEach(function(o){ o.renglones.forEach(function(r){ var k=r.clasificador||'(sin clasificador)'; var b=fby[k]||(fby[k]={v:0,d:0,pd:0,sd:0}); b.v+=r.vigente||0; b.d+=r.devengado||0; b.pd+=r.saldoPorDevengar||0; b.sd+=r.saldoDisponible||0; }); });
     var fk=Object.keys(fby).sort();
     if(fk.length>1) tbl+='<div style="overflow-x:auto;margin-top:10px"><table class="renglon-table"><thead><tr><th>Financiamiento</th><th class="num">Vigente</th><th class="num">Devengado</th><th class="num">Saldo por dev.</th><th class="num">Saldo disp.</th></tr></thead><tbody>'+
-      fk.map(function(k){ var b=fby[k]; return '<tr><td>'+esc(finLabel(k))+'</td><td class="num">'+fmtQ(b.v)+'</td><td class="num">'+fmtQ(b.d)+'</td><td class="num">'+fmtQ(b.pd)+'</td><td class="num saldo-disp">'+fmtQ(b.sd)+'</td></tr>'; }).join('')+'</tbody></table></div>';
+      fk.map(function(k){ var b=fby[k]; return '<tr><td>'+esc(finLabel(k))+finTag(k)+'</td><td class="num">'+fmtQ(b.v)+'</td><td class="num">'+fmtQ(b.d)+'</td><td class="num">'+fmtQ(b.pd)+'</td><td class="num saldo-disp">'+fmtQ(b.sd)+'</td></tr>'; }).join('')+'</tbody></table></div>';
+    var tb={F:{v:0,d:0,pd:0,sd:0},I:{v:0,d:0,pd:0,sd:0},'':{v:0,d:0,pd:0,sd:0}};
+    fk.forEach(function(k){ var t=tb[finTipo(k)], b=fby[k]; t.v+=b.v; t.d+=b.d; t.pd+=b.pd; t.sd+=b.sd; });
+    var nT=['F','I',''].filter(function(t){ return tb[t].v||tb[t].d||tb[t].sd||tb[t].pd; }).length;
+    if(nT>1 || (nT===1 && !tb[''].v && !tb[''].sd && !tb[''].d && !tb[''].pd)) tbl='<div style="overflow-x:auto;margin-top:10px"><table class="renglon-table"><thead><tr><th>Tipo de gasto</th><th class="num">Vigente</th><th class="num">Devengado</th><th class="num">Saldo por dev.</th><th class="num">Saldo disp.</th></tr></thead><tbody>'+
+      [['F','Funcionamiento'],['I','Inversión'],['','Sin clasificar (nombre pendiente o sin tipo)']].filter(function(x){ var t=tb[x[0]]; return t.v||t.d||t.sd||t.pd; }).map(function(x){ var t=tb[x[0]]; return '<tr><td><b>'+x[1]+'</b></td><td class="num">'+fmtQ(t.v)+'</td><td class="num">'+fmtQ(t.d)+'</td><td class="num">'+fmtQ(t.pd)+'</td><td class="num saldo-disp">'+fmtQ(t.sd)+'</td></tr>'; }).join('')+'</tbody></table></div>'+tbl;
     var cond=[]; if(rgToks().length) cond.push('renglón «'+esc(state.rgq.trim())+'»'); if(state.rgDisp) cond.push('saldo disponible &gt; 0'); if(state.rgDev) cond.push('saldo por devengar &gt; 0'); if(finSelKeys().length) cond.push('financiamiento: '+finSelKeys().map(function(c){return esc(finLabel(c));}).join(' | '));
     el.innerHTML = '<div class="rg-sum"><div class="rg-head"><b>'+nl+'</b> '+(nl===1?'renglón':'renglones')+' en <b>'+obras.length+'</b> '+(obras.length===1?'obra':'obras')+' de <b>'+progs+'</b> '+(progs===1?'programa':'programas')+' · '+cond.join(' · ')+'</div>'+
       '<div class="rg-tot"><div>Vigente<b>'+fmtQ(t.vigente)+'</b></div><div>Devengado<b>'+fmtQ(t.devengado)+'</b></div><div>Saldo por devengar<span style="text-transform:none"> (comprometido)</span><b>'+fmtQ(t.saldoPorDevengar)+'</b></div><div>Saldo disponible<b class="saldo-disp">'+fmtQ(t.saldoDisponible)+'</b></div></div>'+tbl+
@@ -2101,7 +2125,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     var rows = segments.map(function(seg){
       var c = seg.color;
       var itemRows = seg.items.map(function(r){
-        return '<tr style="background:'+c.bg+';border-left:5px solid '+c.border+';" title="'+esc(c.label)+'"><td class="mono">'+esc(r.codigo)+'</td><td class="mono">'+esc(r.clasificador)+(finName(r.clasificador)?'<br><span style="font-family:var(--sans);color:var(--text-soft)">'+esc(finName(r.clasificador))+'</span>':'')+'</td>'+
+        return '<tr style="background:'+c.bg+';border-left:5px solid '+c.border+';" title="'+esc(c.label)+'"><td class="mono">'+esc(r.codigo)+'</td><td class="mono">'+esc(r.clasificador)+(finName(r.clasificador)?'<br><span style="font-family:var(--sans);color:var(--text-soft)">'+esc(finName(r.clasificador))+'</span>'+finTag(r.clasificador):'')+'</td>'+
           '<td>'+esc(r.nombre)+'</td><td class="mono">'+esc(r.grupoGasto||'')+'</td>'+
           '<td class="num">'+fmtQ(r.vigente)+'</td><td class="num">'+fmtQ(r.devengado)+'</td>'+
           '<td class="num saldo-disp">'+fmtQ(r.saldoDisponible)+'</td><td class="num">'+fmtQ(r.saldoPorDevengar)+'</td></tr>';
@@ -3844,9 +3868,13 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     pop.addEventListener('change',function(e){
       var t=e.target;
       if(t.dataset && t.dataset.fin!==undefined){ state.finSel[t.dataset.fin]=t.checked; __finSig=''; renderTree(); }
-      else if(t.dataset && t.dataset.finname!==undefined){ var n=finNames(); n[t.dataset.finname]=t.value.trim(); try{localStorage.setItem('fin_names',JSON.stringify(n));}catch(_){} renderTree(); }
+      else if(t.dataset && t.dataset.finname!==undefined){ var n={}; try{ n=JSON.parse(localStorage.getItem('fin_names')||'{}')||{}; }catch(_){ n={}; } var v=t.value.trim(); if(v && v!==FIN_DEFAULT[t.dataset.finname]) n[t.dataset.finname]=v; else delete n[t.dataset.finname]; try{localStorage.setItem('fin_names',JSON.stringify(n));}catch(_){} if(!v) t.value=FIN_DEFAULT[t.dataset.finname]||''; renderTree(); }
     });
-    pop.addEventListener('click',function(e){ if(e.target.id==='finClear'){ state.finSel={}; __finSig=''; renderTree(); pop.classList.add('open'); } });
+    pop.addEventListener('click',function(e){
+      e.stopPropagation();
+      var ft=e.target.dataset&&e.target.dataset.fintipo;
+      if(ft){ state.finSel={}; [].forEach.call(pop.querySelectorAll('[data-fin]'),function(cb){ if(finTipo(cb.dataset.fin)===ft) state.finSel[cb.dataset.fin]=true; }); if(!Object.keys(state.finSel).length) state.finSel={'(no hay de este tipo en el corte)':true}; __finSig=''; renderTree(); pop.classList.add('open'); return; }
+      if(e.target.id==='finClear'){ state.finSel={}; __finSig=''; renderTree(); pop.classList.add('open'); } });
   })();
   document.getElementById('rgQ').addEventListener('input', function(e){ state.rgq = e.target.value; renderTree(); });
   document.getElementById('rgDisp').addEventListener('change', function(e){ state.rgDisp = e.target.checked; renderTree(); });
