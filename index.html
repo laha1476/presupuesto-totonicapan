@@ -493,6 +493,15 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 #xLayer{position:fixed;left:0;top:0;width:0;height:0;z-index:2147483000;pointer-events:none;}
 .x-clear{position:fixed;display:none;align-items:center;justify-content:center;padding:0;border:0;border-radius:50%;background:var(--rule-strong,#c9c2b3);color:var(--ink,#222);font-size:19px;line-height:1;cursor:pointer;pointer-events:auto;font-family:var(--sans,sans-serif);transition:background .12s;touch-action:manipulation;}
 .x-clear:hover,.x-clear:active{background:var(--ink,#222);color:#fff;}
+#toastBox{position:fixed;top:16px;right:16px;z-index:9999;display:flex;flex-direction:column;gap:10px;max-width:min(420px,92vw);}
+.toast{display:flex;gap:10px;align-items:flex-start;padding:14px 16px;border-radius:10px;background:#fff;border:1px solid var(--rule);border-left:6px solid var(--good,#2B7A45);box-shadow:0 10px 30px rgba(0,0,0,.22);font-size:13.5px;line-height:1.4;cursor:pointer;animation:toastIn .25s ease;}
+.toast.err{border-left-color:#C0392B;}
+.toast.info{border-left-color:#B8892B;}
+.toast b{display:block;font-size:14px;margin-bottom:2px;}
+.toast .ti{font-size:20px;line-height:1;}
+.q-prog{height:8px;background:var(--rule);border-radius:99px;overflow:hidden;margin-top:6px;max-width:420px;}
+.q-prog i{display:block;height:100%;background:var(--gold,#B8892B);transition:width .2s;}
+@keyframes toastIn{from{opacity:0;transform:translateY(-8px);}to{opacity:1;transform:none;}}
 </style>
 </head>
 <body>
@@ -889,6 +898,31 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     var el = document.getElementById('configBanner');
     if(msg){ el.innerHTML = msg; el.classList.add('show'); } else { el.classList.remove('show'); }
   }
+  /* ===== Avisos grandes (toast) y utilidades de progreso ===== */
+  var __titleOrig = document.title;
+  function notify(title, msg, kind){
+    var box=document.getElementById('toastBox');
+    if(!box){ box=document.createElement('div'); box.id='toastBox'; document.body.appendChild(box); }
+    var t=document.createElement('div'); t.className='toast '+(kind||'ok');
+    t.innerHTML='<span class="ti">'+(kind==='err'?'⚠️':(kind==='info'?'ℹ️':'✅'))+'</span><div><b>'+esc(title)+'</b>'+esc(msg||'')+'</div>';
+    t.addEventListener('click',function(){ t.remove(); });
+    box.appendChild(t);
+    if(kind!=='err') setTimeout(function(){ if(t.parentNode) t.remove(); }, kind==='info'?7000:12000);
+    // si el usuario está en otra pestaña, se avisa en el título
+    if(document.hidden){
+      document.title=(kind==='err'?'⚠ ':'✓ ')+title;
+      var back=function(){ document.title=__titleOrig; document.removeEventListener('visibilitychange',back); };
+      document.addEventListener('visibilitychange',back);
+    }
+  }
+  function paintFrame(){ return new Promise(function(ok){ requestAnimationFrame(function(){ setTimeout(ok,20); }); }); }
+  function fmtSecs(ms){ var s=Math.max(1,Math.round(ms/1000)); return s<60? s+' s' : Math.floor(s/60)+' min '+(s%60)+' s'; }
+  function progBar(el, text, pct){
+    el.className='status-msg';
+    el.innerHTML=esc(text)+'<div class="q-prog"><i style="width:'+Math.max(3,Math.min(100,pct||0))+'%"></i></div>';
+  }
+  var __mySaved = {};   // cortes guardados por esta sesión (para ignorar el eco del tiempo real)
+  var __saving = 0;
   function flashSyncBanner(msg){
     var el = document.getElementById('syncBanner');
     el.textContent = msg; el.classList.add('show');
@@ -1813,6 +1847,46 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     sel.disabled = yrs.length<2;
     var c = document.getElementById('metaCount'); if(c && c.parentNode && state.year) c.parentNode.lastChild.textContent = ' cortes registrados en '+state.year;
   }
+  function snapsFromRows(rowsArr){
+    var byPeriod = {};
+    (rowsArr||[]).forEach(function(row){
+      var key = row.period_end;
+      if(!byPeriod[key]) byPeriod[key] = { periodEnd:key, periodStart:row.period_start, createdBy:[], createdAt:null, rows:[] };
+      byPeriod[key].rows.push(row);
+      if(row.created_by && byPeriod[key].createdBy.indexOf(row.created_by)===-1) byPeriod[key].createdBy.push(row.created_by);
+      if(row.created_at && (!byPeriod[key].createdAt || row.created_at > byPeriod[key].createdAt)) byPeriod[key].createdAt = row.created_at;
+    });
+    return Object.keys(byPeriod).sort().map(function(k){
+      var sn = byPeriod[k];
+      var tree = buildTree(sn.rows);
+      sn.programas = tree.programas;
+      sn.obrasPendientesSinIniciar = tree.obrasPendientesSinIniciar;
+      return sn;
+    });
+  }
+  // Recarga SOLO los cortes indicados y los mezcla con los que ya están en memoria (mucho más rápido que releer todo).
+  async function loadPeriods(periods){
+    periods = (periods||[]).filter(Boolean);
+    if(!supabaseClient || !periods.length || !(state.allSnaps||[]).length) return loadSnapshots();
+    try{
+      var rows = [];
+      for(var from=0; from<200000; from+=1000){
+        var r = await supabaseClient.from(TABLE).select('*').in('period_end', periods).order('period_end',{ascending:true}).order('id',{ascending:true}).range(from, from+999);
+        if(r.error) throw r.error;
+        rows = rows.concat(r.data||[]);
+        if((r.data||[]).length < 1000) break;
+      }
+      var fresh = snapsFromRows(rows);
+      var all = state.allSnaps.filter(function(x){ return periods.indexOf(x.periodEnd)===-1; }).concat(fresh)
+        .sort(function(a,b){ return a.periodEnd < b.periodEnd ? -1 : 1; });
+      var metaMap = await loadMeta();
+      all.forEach(function(sn){ sn.meta = metaMap[sn.periodEnd] || null; });
+      return applyYear(all);
+    }catch(e){
+      console.warn('Recarga parcial falló, se hace completa:', e);
+      return loadSnapshots();
+    }
+  }
   async function loadSnapshots(){
     if(!supabaseClient){
       setConfigBanner('Este dashboard todavía no está conectado a Supabase. Revisa el bloque <code>SUPABASE CONFIGURATION</code> en el script.');
@@ -1859,22 +1933,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
         }));
         pages.forEach(function(p){ allRows = allRows.concat(p || []); });
       }
-      var res = { data: allRows };
-      var byPeriod = {};
-      (res.data||[]).forEach(function(row){
-        var key = row.period_end;
-        if(!byPeriod[key]) byPeriod[key] = { periodEnd:key, periodStart:row.period_start, createdBy:[], createdAt:null, rows:[] };
-        byPeriod[key].rows.push(row);
-        if(row.created_by && byPeriod[key].createdBy.indexOf(row.created_by)===-1) byPeriod[key].createdBy.push(row.created_by);
-        if(row.created_at && (!byPeriod[key].createdAt || row.created_at > byPeriod[key].createdAt)) byPeriod[key].createdAt = row.created_at;
-      });
-      var snaps = Object.keys(byPeriod).sort().map(function(k){
-        var s = byPeriod[k];
-        var tree = buildTree(s.rows);
-        s.programas = tree.programas;
-        s.obrasPendientesSinIniciar = tree.obrasPendientesSinIniciar;
-        return s;
-      });
+      var snaps = snapsFromRows(allRows);
       var metaMap = await loadMeta();
       snaps.forEach(function(sn){ sn.meta = metaMap[sn.periodEnd] || null; });
       await loadTasks();
@@ -1891,18 +1950,25 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     var statusEl = document.getElementById(statusElId);
     try{
       if(!supabaseClient) throw new Error('Supabase no está configurado todavía.');
-      await replaceSnapshotSafely(periodEnd, rows);
+      var t0=Date.now(); __saving++; __mySaved[periodEnd]=Date.now();
+      progBar(statusEl,'Guardando el corte del '+fmtDate(periodEnd)+'… no cierres la página.',3);
+      await paintFrame();
+      try{ await replaceSnapshotSafely(periodEnd, rows, function(d,t){ progBar(statusEl,'Guardando el corte del '+fmtDate(periodEnd)+'… '+Math.round(d*100/t)+'% (no cierres la página)',d*100/t); }); }
+      finally{ __saving--; __mySaved[periodEnd]=Date.now(); }
       var metaNote='';
       try{ if(metaRec) await upsertMeta(metaRec); }catch(me){ metaNote=' (no se pudo registrar el estado de validación: '+me.message+')'; }
       setYearFor(periodEnd);
-      state.snapshots = await loadSnapshots();
+      progBar(statusEl,'Actualizando el tablero…',97);
+      state.snapshots = await loadPeriods([periodEnd]);
       state.selectedPeriod = periodEnd;
       statusEl.className = 'status-msg ok';
-      statusEl.textContent = 'Corte guardado ('+fmtDate(periodEnd)+') con '+rows.length+' obras, sincronizado para todo el equipo.'+metaNote;
+      statusEl.textContent = '✓ Corte guardado ('+fmtDate(periodEnd)+') con '+rows.length+' obras en '+fmtSecs(Date.now()-t0)+', sincronizado para todo el equipo.'+metaNote;
       render();
+      notify('Corte guardado','Corte del '+fmtDate(periodEnd)+' · '+rows.length+' obras · '+fmtSecs(Date.now()-t0)+'. Ya está disponible para todo el equipo.','ok');
     }catch(e){
       statusEl.className = 'status-msg err';
       statusEl.textContent = 'Error: ' + e.message;
+      notify('No se pudo guardar el corte', e.message, 'err');
     }
   }
 
@@ -1956,15 +2022,16 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     '21-0101-0001':'IVA Paz','22-0101-0001':'Situado Constitucional','29-0101-0002':'Circulación de Vehículos','29-0101-0003':'Petróleo',
     '31-0151-0001':'Ingresos Propios Municipales','32-0101-0003':'SC IVA Paz (Funcionamiento)','32-0101-0004':'SC Situado Constitucional (Funcionamiento)',
     '32-0101-0006':'SC Vehículos (Funcionamiento)','32-0101-0014':'SC IVA Paz (Inversión)','32-0101-0015':'SC Situado Constitucional (Inversión)',
-    '32-0101-0017':'SC Vehículos (Inversión)','32-0101-0018':'SC Petróleo (Inversión)','32-0151-0001':'SC Ingresos Propios Municipales'
-    // Pendientes de nombre: 29-0101-0001, 31-0101-0004, 31-0101-0014, 31-3101-0002, 32-0101-0005, 32-0101-0012, 32-0101-0016, 32-0101-0024
+    '32-0101-0017':'SC Vehículos (Inversión)','32-0101-0018':'SC Petróleo (Inversión)','32-0151-0001':'SC Ingresos Propios Municipales',
+    '29-0101-0001':'IUSI por Transferencia','31-0101-0004':'Consejos de Desarrollo','31-3101-0002':'Aporte de la Comunidad para Proyectos','32-0101-0005':'SC Situado Constitucional (Funcionamiento)'
+    // Pendientes de nombre: 31-0101-0014 (posible error de código; ver 32-0101-0014), 32-0101-0012, 32-0101-0016, 32-0101-0024
   };
   function finNames(){ var o={}; try{ o=JSON.parse(localStorage.getItem('fin_names')||'{}')||{}; }catch(_){ o={}; }
     var r=Object.assign({},FIN_DEFAULT); Object.keys(o).forEach(function(k){ if(o[k]) r[k]=o[k]; }); return r; }
   function finName(c){ return (finNames()[c]||'').trim(); }
   // Tipo de gasto por código de financiamiento (F = funcionamiento, I = inversión); el resto queda sin clasificar
   var FIN_TIPO = {
-    '31-0151-0001':'F','32-0101-0003':'F','32-0101-0004':'F','32-0101-0006':'F','32-0151-0001':'F',
+    '31-0151-0001':'F','32-0101-0003':'F','32-0101-0004':'F','32-0101-0005':'F','32-0101-0006':'F','32-0151-0001':'F',
     '29-0101-0003':'I','32-0101-0014':'I','32-0101-0015':'I','32-0101-0017':'I','32-0101-0018':'I'
   };
   function finTipo(c){ return FIN_TIPO[c]||''; }
@@ -2980,14 +3047,32 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   }
 
   /* ---- Guardado seguro: nunca se pierde el corte anterior si algo falla ---- */
-  async function replaceSnapshotSafely(periodEnd, rows){
+  async function replaceSnapshotSafely(periodEnd, rows, onProgress){
     var old=await supabaseClient.from(TABLE).select('id').eq('period_end',periodEnd).range(0,9999);
     if(!old.error){
       // 1) Se inserta TODO el corte nuevo en una sola operación (atómica). Si falla, el anterior sigue intacto.
       var oldIds=(old.data||[]).map(function(r){return r.id;});
-      var ins=await supabaseClient.from(TABLE).insert(rows).select('id');
-      if(ins.error) throw ins.error;
-      var newIds=(ins.data||[]).map(function(r){return r.id;});
+      // Se inserta en bloques de 300 filas, 3 a la vez (un solo envío enorme es lento y puede fallar por tamaño).
+      var CH=300, CONC=3, chunks=[]; for(var ci=0; ci<rows.length; ci+=CH) chunks.push(rows.slice(ci,ci+CH));
+      var newIds=[], failed=null, nextc=0, doneRows=0;
+      await Promise.all(Array.apply(null,Array(Math.min(CONC,chunks.length))).map(async function(){
+        while(!failed){
+          var k=nextc++; if(k>=chunks.length) return;
+          var r=await supabaseClient.from(TABLE).insert(chunks[k]).select('id');
+          if(r.error){ failed=r.error; return; }
+          (r.data||[]).forEach(function(x){ newIds.push(x.id); });
+          doneRows+=chunks[k].length; if(onProgress) try{ onProgress(doneRows,rows.length); }catch(_){}
+        }
+      }));
+      if(failed){
+        // se retira lo que alcanzó a entrar; el corte anterior sigue intacto
+        try{
+          if(!oldIds.length) await supabaseClient.from(TABLE).delete().eq('period_end',periodEnd);
+          else if(oldIds.every(function(x){return typeof x==='number';})) await supabaseClient.from(TABLE).delete().eq('period_end',periodEnd).gt('id',Math.max.apply(null,oldIds));
+          else if(newIds.length) await supabaseClient.from(TABLE).delete().in('id',newIds);
+        }catch(_){}
+        throw failed;
+      }
       if(!oldIds.length) return;
       // 2) Se borra el corte anterior en UNA sola sentencia (atómica): o se borra completo o no se borra nada.
       var numeric=oldIds.every(function(x){return typeof x==='number';});
@@ -3022,7 +3107,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
       var name=(snap&&snap.createdBy.length)?cleanName(snap.createdBy[0]):'';
       var r=await supabaseClient.from(TABLE).update({created_by:name||'Validado'}).eq('period_end',periodEnd);
       if(r.error) throw r.error;
-      state.snapshots=await loadSnapshots(); render();
+      state.snapshots=await loadPeriods([periodEnd]); render();
       flashSyncBanner('Corte del '+fmtDate(periodEnd)+' marcado como validado.');
     }catch(e){ setConfigBanner('No se pudo marcar como validado: <b>'+e.message+'</b>'); }
   }
@@ -3119,7 +3204,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
         var rec=Object.assign({},m,{period_end:valPeriod,estado:'validado',revisor:rev,revisado_en:new Date().toISOString(),observaciones:obs});
         await upsertMeta(rec);
       } else { await markValidated(valPeriod); }
-      closeMd('valModal'); state.snapshots=await loadSnapshots(); render();
+      closeMd('valModal'); state.snapshots=await loadPeriods([valPeriod]); render();
       flashSyncBanner('Validación registrada para el corte del '+fmtDate(valPeriod)+'.');
     }catch(e){ msg.className='status-msg err'; msg.textContent='No se pudo guardar: '+e.message; }
   }
@@ -3727,30 +3812,49 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   async function qAddFiles(fileList){
     var files=Array.prototype.slice.call(fileList||[]);
     if(!files.length) return;
-    var st=document.getElementById('qStatus'); st.className='status-msg'; st.textContent='Leyendo '+files.length+(files.length===1?' archivo…':' archivos…');
-    for(var k=0;k<files.length;k++){ Q.items.push(await qParseFile(files[k])); }
+    var st=document.getElementById('qStatus'), t0=Date.now(), nIni=Q.items.length;
+    for(var k=0;k<files.length;k++){
+      progBar(st,'Leyendo archivo '+(k+1)+' de '+files.length+': '+files[k].name+'…',(k*100)/files.length+3);
+      await paintFrame();
+      Q.items.push(await qParseFile(files[k]));
+    }
     st.className='status-msg'; st.textContent='';
     qRender();
+    var added=Q.items.slice(nIni), good=added.filter(function(x){return !x.err;}).length;
+    notify(good? (good===1?'Archivo leído':good+' archivos leídos') : 'No se pudo leer', good? ('Listo en '+fmtSecs(Date.now()-t0)+'. Revisa la lista y pulsa «Guardar» para subirlos.') : (added[0]&&added[0].err)||'Revisa el archivo.', good?'info':'err');
   }
   async function qSaveAll(){
     if(Q.busy) return; Q.busy=true; qRender();
     var st=document.getElementById('qStatus'), todo=Q.items.filter(function(it){return it.st==='ok';}).sort(function(a,b){return a.periodEnd.localeCompare(b.periodEnd);});
-    var done=0, bad=0;
+    var done=0, bad=0, savedPeriods=[], t0=Date.now(), lastErr='';
     for(var i=0;i<todo.length;i++){
       var it=todo[i], pe=it.periodEnd, ps=(it.result.period&&it.result.period.periodStart)||pe;
-      st.className='status-msg'; st.textContent='Guardando '+(i+1)+' de '+todo.length+' ('+fmtDate(pe)+')…';
+      progBar(st,'Guardando '+(i+1)+' de '+todo.length+' ('+fmtDate(pe)+')… no cierres la página.', (i*100)/todo.length+3);
+      await paintFrame();
+      __saving++; __mySaved[pe]=Date.now();
       try{
         var rows=flattenPrograms(it.result.programas,pe,ps,currentMemberName());
         if(!rows.length) throw new Error('sin obras');
-        await replaceSnapshotSafely(pe,rows);
+        (function(i,pe){ it._p=function(d,t){ progBar(st,'Guardando '+(i+1)+' de '+todo.length+' ('+fmtDate(pe)+')… '+Math.round(d*100/t)+'%', ((i+d/t)*100)/todo.length); }; })(i,pe);
+        await replaceSnapshotSafely(pe,rows,it._p);
         try{ await upsertMeta(buildMeta(it.result,pe,currentMemberName())); }catch(me){}
-        it.st='saved'; done++;
-      }catch(e){ it.st='fail'; it.err=e.message; bad++; }
+        it.st='saved'; done++; savedPeriods.push(pe);
+      }catch(e){ it.st='fail'; it.err=e.message; lastErr=e.message; bad++; }
+      finally{ __saving--; __mySaved[pe]=Date.now(); }
     }
-    try{ if(todo.length) setYearFor(todo[todo.length-1].periodEnd); state.snapshots=await loadSnapshots(); if(todo.length){ state.selectedPeriod=todo[todo.length-1].periodEnd; } render(); }catch(e){}
+    try{
+      if(savedPeriods.length){
+        progBar(st,'Actualizando el tablero…',97); await paintFrame();
+        setYearFor(savedPeriods[savedPeriods.length-1]);
+        state.snapshots=await loadPeriods(savedPeriods);
+        state.selectedPeriod=savedPeriods[savedPeriods.length-1]; render();
+      }
+    }catch(e){}
     Q.busy=false; qRender(); qFresh();
     st.className='status-msg '+(bad?'err':'ok');
-    st.textContent=done+(done===1?' corte guardado':' cortes guardados')+(bad?(' · '+bad+' con error'):'')+'. El tablero ya está actualizado para todo el equipo.';
+    st.textContent=(bad?'⚠ ':'✓ ')+done+(done===1?' corte guardado':' cortes guardados')+(bad?(' · '+bad+' con error'):'')+' en '+fmtSecs(Date.now()-t0)+'. El tablero ya está actualizado para todo el equipo.';
+    if(done) notify(done===1?'Corte guardado':done+' cortes guardados', (savedPeriods.length===1?'Corte del '+fmtDate(savedPeriods[0])+' · ':'')+'tardó '+fmtSecs(Date.now()-t0)+'. Ya está disponible para todo el equipo.'+(bad?' ('+bad+' con error)':''), bad?'info':'ok');
+    if(bad && !done) notify('No se pudo guardar', lastErr||'Error desconocido','err');
   }
   function bindV5(){
     var inp=document.getElementById('qFiles'), dz=document.getElementById('qDrop');
@@ -4062,9 +4166,11 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     document.getElementById('xlsxPreview').style.display = 'none';
     lastXlsxParseResult = null;
     if(!file) return;
-    statusEl.className='status-msg'; statusEl.textContent='Leyendo archivo…';
+    statusEl.className='status-msg'; progBar(statusEl,'Leyendo archivo… un momento.',30);
+    var __t0=Date.now();
     var reader = new FileReader();
-    reader.onload = function(ev){
+    reader.onload = async function(ev){
+      await paintFrame();
       try{
         var data = new Uint8Array(ev.target.result);
         var wb = XLSX.read(data, {type:'array',dense:true,cellStyles:false,cellNF:false,cellHTML:false,cellFormula:false,sheetStubs:false,sheets:0});
@@ -4072,6 +4178,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
         var rows = XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:''});
         var result = parseExcelSicoin(rows);
         renderXlsxResult(result);
+        notify('Archivo leído','Listo en '+fmtSecs(Date.now()-__t0)+'. Revisa la vista previa y pulsa «Guardar» para subirlo.','info');
       }catch(err){
         console.error('Error leyendo Excel:', err);
         statusEl.className='status-msg err';
@@ -4139,13 +4246,26 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     URL.revokeObjectURL(url);
   });
 
+  var __rtTimer=null, __rtPend={}, __rtAll=false;
   function subscribeRealtime(){
     if(!supabaseClient) return;
     supabaseClient.channel('budget_obras_changes')
-      .on('postgres_changes', { event:'*', schema:'public', table:TABLE }, async function(){
-        state.snapshots = await loadSnapshots();
-        render();
-        flashSyncBanner('Datos actualizados: un integrante del equipo cargó o modificó un corte.');
+      .on('postgres_changes', { event:'*', schema:'public', table:TABLE }, function(payload){
+        // Antes cada fila insertada/borrada disparaba una recarga COMPLETA de la tabla (cientos por cada corte guardado).
+        // Ahora se juntan los avisos, se ignoran los de esta misma sesión y se recarga una sola vez solo lo que cambió.
+        var pe = (payload && ((payload.new&&payload.new.period_end)||(payload.old&&payload.old.period_end))) || null;
+        if(pe && (__saving>0 || (__mySaved[pe] && Date.now()-__mySaved[pe] < 15000))) return;
+        if(pe) __rtPend[pe]=1; else __rtAll=true;
+        clearTimeout(__rtTimer);
+        __rtTimer=setTimeout(async function(){
+          var list=Object.keys(__rtPend), all=__rtAll; __rtPend={}; __rtAll=false;
+          var keep=state.selectedPeriod;
+          state.snapshots = (all||!list.length) ? await loadSnapshots() : await loadPeriods(list);
+          if(!state.snapshots.some(function(x){return x.periodEnd===keep;})) keep = state.snapshots.length? state.snapshots[state.snapshots.length-1].periodEnd : null;
+          state.selectedPeriod=keep;
+          render();
+          flashSyncBanner('Datos actualizados: un integrante del equipo cargó o modificó un corte.');
+        }, 2500);
       })
       .subscribe();
   }
