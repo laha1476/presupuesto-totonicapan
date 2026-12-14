@@ -535,7 +535,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     <label for="periodSelect" style="margin-top:8px">Corte</label>
     <select id="periodSelect"></select>
     <span class="count"><b id="metaCount">0</b> cortes registrados</span>
-    <div class="side-row"><button class="side-btn" id="btnExact" type="button" title="Alternar entre millones y quetzales con centavos">Q exactos</button><button class="side-btn" id="btnMeeting" type="button" title="Cifras grandes para proyectar">🖥 Reunión</button></div>
+    <div class="side-row"><button class="side-btn" id="btnExact" type="button" title="Alternar entre cifras completas (con centavos) y abreviadas (K/M)">Q compactos</button><button class="side-btn" id="btnMeeting" type="button" title="Cifras grandes para proyectar">🖥 Reunión</button></div>
     <button id="btnRefresh" type="button" title="Volver a leer los datos de Supabase, sin recargar la página">↻ Actualizar</button>
   </div>
 </aside>
@@ -944,6 +944,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     if(abs>=1000) return sign+"Q "+(abs/1000).toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:0})+"K";
     return fmtQ(n);
   }
+  function fmtAxis(n){ var a=Math.abs(n),sg=n<0?'-':''; if(a>=1e6) return sg+'Q '+(a/1e6).toLocaleString('en-US',{maximumFractionDigits:1})+'M'; if(a>=1e3) return sg+'Q '+Math.round(a/1e3).toLocaleString('en-US')+'K'; return 'Q '+a; }
   function fmtPct(n){ return (n||0).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1})+"%"; }
   function fmtDate(iso){
     if(!iso) return "—";
@@ -2768,7 +2769,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
           plugins:{legend:{position:'bottom',labels:{font:{family:'IBM Plex Sans',size:11}}},
             tooltip:{callbacks:{label:function(c){return c.dataset.label+': '+(c.dataset.yAxisID==='y1'?fmtPct(c.parsed.y):fmtQ(c.parsed.y));}}}},
           scales:{ x:{ticks:{font:{family:'IBM Plex Mono',size:9},maxRotation:60},grid:{display:false}},
-            y:{ticks:{callback:function(v){return fmtCompact(v);},font:{family:'IBM Plex Mono',size:10}},grid:{color:'#EFEAE0'}},
+            y:{ticks:{callback:function(v){return fmtAxis(v);},font:{family:'IBM Plex Mono',size:10}},grid:{color:'#EFEAE0'}},
             y1:{position:'right',ticks:{callback:function(v){return v+'%';},font:{family:'IBM Plex Mono',size:10}},grid:{display:false},suggestedMin:0} } }
       });
     }catch(e){ console.error('No se pudo dibujar la tendencia:',e); }
@@ -2907,7 +2908,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
           {label:'Vigente',data:hist.map(function(h){return h.o.vigente;}),borderColor:'#9AA4B8',borderDash:[4,4],pointRadius:2,tension:.2},
           {label:'Devengado',data:hist.map(function(h){return h.o.devengado;}),borderColor:'#A9812B',backgroundColor:'rgba(169,129,43,.14)',fill:true,pointRadius:3,tension:.2}]},
         options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'bottom',labels:{font:{size:11}}},tooltip:{callbacks:{label:function(c){return c.dataset.label+': '+fmtQ(c.parsed.y);}}}},
-          scales:{x:{ticks:{font:{size:9},maxRotation:60},grid:{display:false}},y:{ticks:{callback:function(v){return fmtCompact(v);},font:{size:10}}}}}});
+          scales:{x:{ticks:{font:{size:9},maxRotation:60},grid:{display:false}},y:{ticks:{callback:function(v){return fmtAxis(v);},font:{size:10}}}}}});
     }
   }
   function closeFicha(){
@@ -2966,7 +2967,8 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   }
 
   /* ---- PDF ejecutivo ---- */
-  function exportPdfEjecutivo(){
+  function exportPdfEjecutivo(){ var __ex=EXACT; EXACT=true; try{ return exportPdfEjecutivo_(); } finally{ EXACT=__ex; } }
+  function exportPdfEjecutivo_(){
     var s=currentSnapshot(); if(!s){ alert('No hay datos para generar el PDF.'); return; }
     try{
       var Ctor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF;
@@ -2999,7 +3001,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
       var pm=progMap(p);
       head('Ejecución por programa');
       doc.autoTable({startY:y,theme:'grid',styles:{fontSize:7.8,cellPadding:1.6,lineColor:[217,209,190],lineWidth:.2},headStyles:{fillColor:[22,35,58],textColor:[241,234,211]},
-        margin:{left:12,right:12},columnStyles:{2:{halign:'right'},3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'}},
+        margin:{left:12,right:12},columnStyles:{0:{cellWidth:46},1:{cellWidth:13},2:{halign:'right',cellWidth:26},3:{halign:'right',cellWidth:26},4:{halign:'right',cellWidth:13},5:{halign:'right',cellWidth:26},6:{halign:'right',cellWidth:30}},
         head:[['Programa','Obras s/dev.','Vigente','Devengado','% ejec.','Saldo disp.','Var. devengado']],
         body:s.programas.map(function(g){ var q=pm[g.codigo]; return [g.codigo+' · '+abbr(g.nombre,38),g._pendCount||0,fmtQ(g.vigente),fmtQ(g.devengado),fmtPct(g.vigente?g.devengado/g.vigente*100:0),fmtQ(g.saldoDisponible),p?((g.devengado-(q?q.devengado:0))>0.5?'+':'')+fmtCompact(g.devengado-(q?q.devengado:0)):'—']; })});
       y=doc.lastAutoTable.finalY+8;
@@ -3120,7 +3122,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   var V4 = { cmpA:null, cmpB:null, cmpCat:'avance', cmpQ:'', cmpLimit:100,
              tasks:[], tasksOk:null, metaOk:null, tf:{estado:'',resp:'',venc:false,q:''}, quality:null };
   var EXACT = false;
-  try{ EXACT = localStorage.getItem('budget_exact')==='1'; }catch(e){}
+  EXACT = true; try{ EXACT = localStorage.getItem('budget_exact')!=='0'; }catch(e){}
 
   function todayISO(){ var d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
   function sgn(n){ return (n>0.5?'+':'')+fmtCompact(n); }
@@ -3347,7 +3349,8 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 
   /* ================= v7: informe PDF de cambios entre cortes ================= */
   function pdfT(t){ return String(t||'').replace(/→/g,'a').replace(/Δ/g,'Var.'); }
-  function exportChangesPDF(c){
+  function exportChangesPDF(c){ var __ex=EXACT; EXACT=true; try{ return exportChangesPDF_(c); } finally{ EXACT=__ex; } }
+  function exportChangesPDF_(c){
     if(!c){ alert('No hay una comparación para imprimir. Se necesitan al menos 2 cortes.'); return; }
     try{
       var Ctor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF;
@@ -3401,7 +3404,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
         tbl(['Obra / proyecto','Prog.','Vigente','Var. devengado','Detalle'],L.map(function(it){
           var o=it.x.o, v=it.b?it.b.vigente:it.a.vigente;
           return [o.codigo+' · '+abbr(o.nombre,70)+'\n'+abbr(it.x.ctx.proyecto,70),it.x.pg.codigo,fmtQ(v),Math.abs(it.dd)>0.5?sgn(it.dd):(it.b?'—':''),pdfT(obraNote(it))]; }),
-          {0:{cellWidth:62},1:{cellWidth:11,halign:'center'},2:{cellWidth:24,halign:'right'},3:{cellWidth:24,halign:'right'},4:{cellWidth:'auto'}});
+          {0:{cellWidth:62},1:{cellWidth:11,halign:'center'},2:{cellWidth:29,halign:'right'},3:{cellWidth:31,halign:'right'},4:{cellWidth:'auto'}});
       }
       obras('avance','Obras con nuevo devengado','Obras cuyo devengado aumentó respecto al corte anterior, de mayor a menor.');
       obras('reversion','Obras con reversión','El devengado de estas obras bajó; conviene revisar la causa.');
