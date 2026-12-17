@@ -6,7 +6,30 @@
 <title>Panel de Ejecución Presupuestaria — Totonicapán</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,500;0,600;0,700;1,500&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script>window.__API="https://br-fragrant-dew-bduj2wj3-presupuesto.compute.c-8.us-east-2.aws.neon.tech";
+(function(){var API=window.__API;
+function B(t){this.q={t:t,op:'select',f:[],order:[]}}
+var P=B.prototype;
+P.select=function(c,o){if(this.q.op==='select'){this.q.head=!!(o&&o.head)}this.q.cols=c;return this};
+P.insert=function(r){this.q.op='insert';this.q.rows=r;return this};
+P.upsert=function(r,o){this.q.op='upsert';this.q.rows=r;this.q.conflict=o.onConflict;return this};
+P.update=function(s){this.q.op='update';this.q.set=s;return this};
+P.delete=function(){this.q.op='delete';return this};
+['eq','gt','lte','in'].forEach(function(k){P[k]=function(c,v){this.q.f.push([k,c,v]);return this}});
+P.order=function(c,o){this.q.order.push([c,!o||o.ascending!==false]);return this};
+P.range=function(a,b){this.q.range=[a,b];return this};
+var asking=null;
+function clave(){var c=sessionStorage.getItem('clave_presupuesto');if(c)return Promise.resolve(c);if(asking)return asking;
+asking=new Promise(function(done){var d=document.createElement('div');d.style.cssText='position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center';
+d.innerHTML='<form style="background:#fff;color:#111;padding:20px;border-radius:14px;width:min(320px,86%);font:16px system-ui"><b>Clave para modificar el presupuesto</b><input type="password" autocomplete="current-password" style="display:block;width:100%;box-sizing:border-box;margin:14px 0;padding:11px;font-size:16px;border:1px solid #bbb;border-radius:8px"><div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" style="padding:9px 14px">Cancelar</button><button style="padding:9px 14px">Aceptar</button></div></form>';
+function fin(v){d.remove();asking=null;if(v)sessionStorage.setItem('clave_presupuesto',v);done(v)}
+var f=d.firstChild,i=f.querySelector('input');f.onsubmit=function(e){e.preventDefault();if(i.value)fin(i.value)};f.querySelector('button').onclick=function(){fin(null)};
+document.body.appendChild(d);i.focus()});return asking}
+P.then=function(ok,ko){var q=this.q,h={'Content-Type':'application/json'};
+return (q.op==='select'?Promise.resolve(''):clave()).then(function(c){if(q.op!=='select'){if(!c)return{error:{message:'Se necesita la clave para hacer cambios.'}};q.clave=c}
+return fetch(API+'/q',{method:'POST',headers:h,body:JSON.stringify(q)}).then(function(r){return r.json().then(function(j){if(r.status===401)sessionStorage.removeItem('clave_presupuesto');return r.ok?j:{error:{message:j.error}}})}).catch(function(e){return{error:{message:e.message}}})}).then(ok,ko)};
+var ch={on:function(){return ch},subscribe:function(){return ch}};
+window.supabase={createClient:function(){return{from:function(t){return new B(t)},channel:function(){return ch}}}};})();</script>
 <style>
 :root{
   --ink:#16233A; --ink-soft:#2C3B54; --paper:#EFEAE0; --paper-2:#FBF9F4; --card:#FFFFFF;
@@ -536,7 +559,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     <select id="periodSelect"></select>
     <span class="count"><b id="metaCount">0</b> cortes registrados</span>
     <div class="side-row"><button class="side-btn" id="btnExact" type="button" title="Alternar entre cifras completas (con centavos) y abreviadas (K/M)">Q compactos</button><button class="side-btn" id="btnMeeting" type="button" title="Cifras grandes para proyectar">🖥 Reunión</button></div>
-    <button id="btnRefresh" type="button" title="Volver a leer los datos de Supabase, sin recargar la página">↻ Actualizar</button>
+    <button id="btnRefresh" type="button" title="Volver a leer los datos de Neon, sin recargar la página">↻ Actualizar</button>
   </div>
 </aside>
 <div class="scrim" id="scrim"></div>
@@ -840,7 +863,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 </div>
 
 <footer class="foot">
-  <span>Fuente: SICOIN GL — Ejecución de Egresos Consolidado del Ejercicio · Datos compartidos vía Supabase, visibles para todo el equipo</span>
+  <span>Fuente: SICOIN GL — Ejecución de Egresos Consolidado del Ejercicio · Datos compartidos vía Neon, visibles para todo el equipo</span>
   <button class="btn secondary" id="btnExport">Exportar datos (JSON)</button>
 </footer>
 </div><!-- /main -->
@@ -876,8 +899,8 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 "use strict";
 
   /* ============ Supabase configuration ============ */
-  var SUPABASE_URL = "https://xfmgfvvtnbblvjtkbaam.supabase.co";
-  var SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhmbWdmdnZ0bmJibHZqdGtiYWFtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODUzNDEzNTEsImV4cCI6MjEwMDkxNzM1MX0.ykB8lTNOVI98CZqZGuGilE6tJmIq-4A7EJ-m1fH9de4";
+  var SUPABASE_URL = "https://neon.supabase.co";
+  var SUPABASE_ANON_KEY = "ya-no-se-usa-clave-publica";
   var TABLE = "budget_obras_snapshots";
 
   var FIELD_MAP = {
@@ -4297,7 +4320,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
       state.selectedPeriod = stillExists ? keepPeriod : (state.snapshots.length ? state.snapshots[state.snapshots.length-1].periodEnd : null);
       render();
       btn.disabled = false; btn.textContent = original;
-      flashSyncBanner('Datos actualizados desde Supabase.');
+      flashSyncBanner('Datos actualizados desde Neon.');
     });
   })();
 
