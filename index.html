@@ -4326,5 +4326,47 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 
 })();
 </script>
+<div id="semaforo" role="status">
+  <span class="sf-luces"><i class="r"></i><i class="a"></i><i class="v"></i></span>
+  <span class="sf-txt">Conectando…</span>
+  <button type="button">↻ Actualizar</button>
+</div>
+<style>
+#semaforo{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:900;display:flex;align-items:center;gap:10px;padding:7px 8px 7px 12px;border-radius:999px;background:#1B2440;color:#F1EAD3;box-shadow:0 4px 14px rgba(0,0,0,.25);font:600 12px system-ui,sans-serif;}
+#semaforo .sf-luces{display:flex;gap:5px;}
+#semaforo i{width:12px;height:12px;border-radius:50%;opacity:.2;transition:opacity .2s,box-shadow .2s;}
+#semaforo .r{background:#ef4444;}#semaforo .a{background:#facc15;}#semaforo .v{background:#22c55e;}
+#semaforo[data-e="r"] .r,#semaforo[data-e="a"] .a,#semaforo[data-e="v"] .v{opacity:1;box-shadow:0 0 8px currentColor;}
+#semaforo[data-e="r"] .r{color:#ef4444;}#semaforo[data-e="a"] .a{color:#facc15;}#semaforo[data-e="v"] .v{color:#22c55e;}
+#semaforo button{border:0;border-radius:999px;padding:8px 12px;background:#D9BE7E;color:#1B2440;font:600 12px system-ui,sans-serif;cursor:pointer;}
+#semaforo button:disabled{opacity:.6;}
+@media print{#semaforo{display:none !important;}}
+</style>
+<script>
+(function(){
+  var el=document.getElementById('semaforo'),t=el.querySelector('.sf-txt'),b=el.querySelector('button'),n=0;
+  function set(e,m){el.dataset.e=e;t.textContent=m;}
+  async function probar(){
+    var id=++n; set('a','Conectando…');
+    try{
+      var r=await Promise.race([
+        window.supabase.createClient().from('budget_cortes_meta').select('*'),
+        new Promise(function(_,no){setTimeout(function(){no(new Error('tiempo'))},15000);})
+      ]);
+      if(!r||r.error||!Array.isArray(r.data)) throw new Error('sin datos');
+      if(id===n) set('v','Conectado a Neon');
+    }catch(x){ if(id===n) set('r','Sin conexión a Neon'); }
+  }
+  b.addEventListener('click',async function(){
+    b.disabled=true;
+    var o=document.getElementById('btnRefresh'); if(o) o.click();
+    await probar(); b.disabled=false;
+  });
+  window.addEventListener('online',probar);
+  window.addEventListener('offline',function(){n++;set('r','Sin internet');});
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)probar();});
+  probar();
+})();
+</script>
 </body>
 </html>
