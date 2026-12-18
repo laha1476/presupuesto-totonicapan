@@ -1511,7 +1511,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
       'GESTIÓN DE LA EDUCACIÓN LOCAL DE CALIDAD':1, 'SEGURIDAD INTEGRAL':1, 'AMBIENTE Y RECURSOS NATURALES':1,
       'MOVILIDAD URBANA Y ESPACIOS PÚBLICOS':1, 'PROTECCIÓN SOCIAL':1, 'RECUPERACIÓN DE LA SALUD':1,
       'FOMENTO AL DEPORTE NO FEDERADO Y A LA RECREACIÓN':1, 'DESARROLLO DE LA INFRAESTRUCTURA VIAL':1,
-      'GESTIÓN DEL DESARROLLO CULTURAL':1, 'PARTIDAS NO ASIGNABLES A PROGRAMAS':1
+      'GESTIÓN DEL DESARROLLO CULTURAL':1, 'PARTIDAS NO ASIGNABLES A PROGRAMAS':1, 'INCREMENTO DE LA COMPETITIVIDAD TURÍSTICA':1
     };
 
     var programas = [];
@@ -1619,7 +1619,8 @@ input[type="search"],#searchBox{padding-right:42px !important;}
         if(subpCol===progCol){
           // Columna ambigua entre Programa y Subprograma: usamos el catálogo
           // de nombres oficiales de programa para decidir.
-          isNewProgram = !!KNOWN_PROGRAMAS[nombre.toUpperCase()];
+          isNewProgram = !!KNOWN_PROGRAMAS[nombre.toUpperCase()] || (parseInt(code,10) >= 10 && !(curProg && curProg.codigo===code));
+          // (respaldo: los subprogramas son 00-09; un código >= 10 en esta columna es un Programa nuevo aunque no esté en el catálogo)
         } else {
           isNewProgram = true;
         }
