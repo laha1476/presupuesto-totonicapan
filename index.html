@@ -961,7 +961,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   }
   function fmtCompact(n){
     if(n===undefined||n===null||isNaN(n)) n=0;
-    if(EXACT) return fmtQ(n);
+    return fmtQ(n); // siempre cantidades completas (sin K/M)
     var abs=Math.abs(n), sign=n<0?"-":"";
     if(abs>=1000000) return sign+"Q "+(abs/1000000).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1})+"M";
     if(abs>=1000) return sign+"Q "+(abs/1000).toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:0})+"K";
