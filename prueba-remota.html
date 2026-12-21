@@ -1,0 +1,59 @@
+<!doctype html><html lang="es-GT"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';connect-src 'self';worker-src blob:;frame-src 'self';base-uri 'none';form-action 'none'">
+<title>Totonicapán · Prueba de actualización</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf3fa;color:#122e50;font:16px/1.5 system-ui}main{max-width:700px;margin:auto;padding:clamp(12px,4vw,32px)}header{background:#103973;color:#fff;padding:26px;border-radius:20px 20px 0 0}small{font-size:12px;letter-spacing:1.4px;font-weight:650}h1{font: bold clamp(26px,5vw,36px) Georgia;margin:12px 0 4px}section{background:white;padding:24px;border-radius:0 0 20px 20px}p{margin:0 0 16px}button{background:#1453b8;border:none;color:white;font:inherit;font-weight:650;display:block;width:100%;border-radius:12px;padding:15px;cursor:pointer}button:disabled{opacity:.65}ol{padding:0;list-style:none;counter-reset:line}li{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #e1e9f3}li:before{counter-increment:line;content:counter(line);border-radius:50%;background:#edf3fa;min-width:30px;text-align:center;line-height:30px;font-size:14px}li.ok:before{content:"✓";background:#daf6ed;color:#065845}#result{background:#eff5ff;border-radius:12px;padding:15px;font-weight:600}#result.ok{background:#daf6ed;color:#065845}#result.bad{background:#ffefe6;color:#9a3013}footer{font-size:14px;color:#415a75;text-align:center;padding:15px}a{color:#164e9c}summary{cursor:pointer;padding:14px 0}details button{background:white;color:#144887;border:1px solid #144887}iframe{width:100%;height:1px;visibility:hidden;position:absolute;left:0} 
+</style>
+<main><header><small>TOTONICAPÁN · SIMULACIÓN</small><h1>Actualización de egresos</h1>Prueba con datos ficticios</header>
+<section><p id="intro">Prueba el recorrido en tu dispositivo. No necesitas contraseña ni un archivo real.</p>
+<button id="go" disabled>Iniciar prueba</button>
+<ol><li>Preparar el consolidado de ejemplo</li><li>Generar el archivo XLS</li><li>Leer el archivo en el verificador</li><li>Comprobar los 11 importes</li></ol>
+<div id="result" role="status">Preparando la prueba…</div>
+<details><summary>Probar una diferencia de Q0.01</summary><button id="fail" disabled>Simular un total incorrecto</button></details>
+</section><footer>Sin conexión a SICOIN GL ni a Neon. Ningún dato se guarda.<br><a href="./control-egresos.html">Volver al verificador manual</a></footer></main>
+<iframe id="panel" title="Verificador de prueba" inert></iframe>
+<script>
+const $=id=>document.getElementById(id),out=$('result'),frame=$('panel'),items=[...document.querySelectorAll('li')]
+const buttons=enabled=>{for(const id of ['go','fail'])$(id).disabled=!enabled}
+function report(t,c=''){out.textContent=t;out.className=c}
+function stop(t){report(t,'bad');buttons(false)}
+const workerCode=`
+self.onmessage=({data:d})=>{
+ const v=[1000,200,1200,50,700,500,400,0,450,200,100]
+ const rows=[['SIMULACIÓN · SIN VALIDEZ OFICIAL'],['MUNICIPALIDAD DE TOTONICAPAN'],['CLASIFICACIÓN INSTITUCIONAL: 12100801'],['Ejecución de Egresos Consolidado del Ejercicio'],['Periodo del: 01/01/2026','al: 20/12/2026'],['01','PROGRAMA DE PRUEBA'],[null,'00','SUBPROGRAMA DE PRUEBA'],[null,null,'000','PROYECTO DE PRUEBA'],[null,null,null,'001','ACTIVIDAD DE PRUEBA'],[null,null,null,null,'001','OBRA DE PRUEBA'],['011','21-0101-0001','EJEMPLO A',...v.map(x=>x*.6)],['012','22-0101-0001','EJEMPLO B',...v.map(x=>x*.4)]]
+ if(d)v[5]+=.01
+ rows.push(['TOTAL :',...v])
+ const w=XLSX.utils.book_new()
+ XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet(rows),'SIMULACION')
+ const bytes=XLSX.write(w,{bookType:'xls',type:'array'})
+ self.postMessage(bytes)
+}`
+let doc,lib,busy=false
+function make(bad){return new Promise((ok,fail)=>{
+const u=URL.createObjectURL(new Blob([lib,';',workerCode],{type:'text/javascript'})),w=new Worker(u);URL.revokeObjectURL(u)
+const end=()=>{clearTimeout(t);w.terminate()},t=setTimeout(()=>{end();fail()},15000)
+w.onerror=()=>{end();fail()};w.onmessage=e=>{end();ok(new File([e.data],'SIMULACION.xls',{type:'application/vnd.ms-excel'}))};w.postMessage(bad)
+})}
+function mark(i){items[i].className='ok'}
+async function run(bad){
+ if(busy)return;busy=true;buttons(false);items.forEach(x=>x.className='');report('Generando el ejemplo…')
+ try{
+ const field=id=>doc.getElementById(id)
+ for(const [id,value] of [['start','2026-01-01'],['end','2026-12-20']]){field(id).value=value;field(id).dispatchEvent(new Event('input'))}
+ mark(0);const file=await make(bad);mark(1)
+ const transfer=new DataTransfer();transfer.items.add(file);field('f').files=transfer.files
+ field('f').dispatchEvent(new Event('change'));report('Verificando el XLS…')
+ const deadline=Date.now()+20000
+ while(!field('status').className&&Date.now()<deadline)await new Promise(r=>setTimeout(r,70))
+ const results=field('out').querySelectorAll('details')
+ if(results.length!==11)throw Error()
+ mark(2)
+ if(!bad&&field('status').className==='good'&&field('value').textContent==='11 de 11'){mark(3);report('11 de 11 importes coinciden. Se verificaron dos registros ficticios.','ok')}
+ else if(bad&&field('status').className==='bad'&&results[5].open&&results[5].textContent.includes('0.01')){mark(3);report('Control correcto. Se detectó Q0.01 de diferencia en el devengado y se rechazó el corte.','ok')}
+ else throw Error()
+ }catch{report('No se pudo comprobar el ejemplo. Recarga la página y vuelve a intentarlo.','bad')}
+ finally{buttons(true);busy=false}
+}
+$('go').onclick=()=>run(false);$('fail').onclick=()=>run(true)
+frame.onload=()=>{try{doc=frame.contentDocument;lib=doc.getElementById('lib').textContent;if(!lib||!doc.getElementById('f'))throw Error();buttons(true);report('Listo para comenzar')}catch{stop('No se encontró el verificador de egresos.')}}
+frame.src='./control-egresos.html'
+</script></html>
