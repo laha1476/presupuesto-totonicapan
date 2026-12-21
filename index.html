@@ -579,7 +579,79 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   <!-- ============ VISTA: RESUMEN POR PROGRAMA ============ -->
   <div class="view-panel active" id="viewResumen">
 
-    <div class="statusline" id="statusLine"></div>
+    <style>
+#glBar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:4px 0 14px}
+#glBar span,#glDialog p{font:14px/1.5 var(--sans);color:#465871}
+#glBar button,#glDialog .action{box-sizing:border-box;display:inline-block;text-align:center;font:600 15px/1.35 var(--sans);color:white;background:#134da0;padding:13px 16px;border:0;border-radius:10px;text-decoration:none;cursor:pointer}
+#glDialog{box-sizing:border-box;position:fixed;inset:0;margin:auto;border:0;border-radius:18px;padding:22px;width:min(460px,94vw);max-height:88dvh;overflow:auto;color:#12315b;background:white}
+#glDialog::backdrop{background:#0d203c99}
+#glDialog h2{font-size:22px;margin:0 0 12px}
+#glDialog p{margin:10px 0}
+#glDialog .glDates{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#glDialog label{font-size:14px;min-width:0}
+#glDialog input,#glDialog textarea{display:block;box-sizing:border-box;padding:9px 6px;border:1px solid #abc2de;background:white;color:#12315b;border-radius:8px;font:16px var(--sans);min-width:0;width:100%;margin:5px 0;min-height:44px}
+#glDialog .action{width:100%;margin:5px 0}
+#glDialog .alt{background:#edf4ff;color:#104587}
+#glDialog #glClose{float:right;border:0;font-size:26px;line-height:1;background:white;cursor:pointer;color:#163463;padding:0 5px 10px 14px}
+#glDialog #glNotice{font-weight:bold;color:#164781}
+#glDialog a[aria-disabled=true]{opacity:.45;pointer-events:none}
+@media(max-width:600px){#glBar button{width:100%}#glDialog{padding:16px}}
+</style>
+<div id="glBar"><span>SICOIN GL</span><button type="button" id="glStart">Actualizar</button></div>
+<dialog id="glDialog" aria-labelledby="glTitle">
+<button id="glClose" type="button" aria-label="Cerrar">×</button><h2 id="glTitle">Actualizar presupuesto</h2>
+<div class="glDates"><label>Desde<input type="date" id="glFrom" required></label><label>Hasta<input type="date" id="glUntil" required></label></div>
+<p>Elegí cómo obtener el consolidado de Totonicapán.</p>
+<a class="action" id="glSafari" target="_blank" rel="noopener noreferrer">Actualizar con Safari (script) ↗</a>
+<small>En Safari, abrí el reporte consolidado, revisá las fechas en Userscripts y tocá Preparar Excel. Imprimí una vez.</small>
+<a class="action" style="background:#086452;margin-top:15px" id="glSend" target="_blank" rel="noopener noreferrer">Actualizar con ChatGPT ↗</a>
+<small>Enviá la solicitud para iniciar la carga asistida. Ingresá tus claves solo en los formularios oficiales.</small>
+<section id="glLocal" hidden><p id="glPeriod"></p><p>Seleccioná el XLS para verificar los 11 importes. Si coinciden y el corte anual es nuevo, usá Cargar información → Carga rápida en el tablero. Esta verificación no guarda datos.</p>
+<iframe title="Verificar XLS" id="glFrame" style="width:100%;height:52vh;border:0"></iframe></section>
+<details><summary>Otras opciones de ChatGPT</summary>
+<button class="action alt" id="glCopy" type="button">Copiar para usar en mi chat actual</button>
+
+<details id="glDetails"><summary>Revisar solicitud</summary><textarea rows="6" id="glText" aria-label="Solicitud" readonly></textarea></details>
+</details><p id="glNotice" role="status"></p><p>Al terminar, vuelve al tablero y revisa el último corte. Abrir ChatGPT por sí solo no confirma el guardado.</p>
+<button type="button" class="action alt" id="glRead">Volver a consultar el tablero</button>
+</dialog>
+<script>
+(function(){
+const el=id=>document.getElementById('gl'+id), D=el('Dialog'), A=el('From'), B=el('Until'), L=el('Send'), C=el('Copy'), T=el('Text'), M=el('Notice');
+const date=x=>x.split('-').reverse().join('/');
+const S=el('Safari'),F=el('Frame'),P=el('Local');
+S.onclick=()=>{
+ if(!S.hasAttribute('href'))return;
+ P.hidden=false;
+ el('Period').textContent='Usá estas fechas en el script de Safari del '+date(A.value)+' al '+date(B.value)+'.';
+ F.onload=()=>{
+ const doc=F.contentDocument;
+ if(!doc?.getElementById('start')){M.textContent='No se pudo abrir el verificador.';return}
+ for(const [key,val] of [['start',A.value],['end',B.value]]){const field=doc.getElementById(key);field.value=val;field.readOnly=true}
+ doc.getElementById('open').style.display='none';
+ };
+ F.src='control-egresos.html';
+};
+function prepare(){
+ P.hidden=true;F.onload=null;F.removeAttribute('src');
+const a=A.value,b=B.value,valid=a&&b&&a<=b&&a.slice(0,4)===b.slice(0,4)&&b<=B.max;
+const safariOK=valid&&a.slice(0,4)===B.max.slice(0,4);
+S.setAttribute('aria-disabled',String(!safariOK));
+if(safariOK)S.href='https://sicoingl.minfin.gob.gt/presentacion/login/frmLoginNuevo.aspx';else S.removeAttribute('href');
+C.disabled=!valid;L.setAttribute('aria-disabled',String(!valid));
+if(!valid){T.value='';L.removeAttribute('href');M.textContent='Selecciona fechas en orden, del mismo ejercicio y hasta hoy.';return}
+M.textContent=!safariOK?'Safari requiere fechas del ejercicio actual.':a.endsWith('-01-01')?'':'Período parcial. Solo se solicitará validar el reporte para proteger el acumulado anual.';
+T.value='Usa el navegador remoto para '+(a.endsWith('-01-01')?'actualizar':'revisar sin guardar')+' el presupuesto de la Municipalidad de Totonicapán (12100801), del '+date(a)+' al '+date(b)+'. Abre https://sicoingl.minfin.gob.gt/presentacion/login/frmLoginNuevo.aspx o reutiliza mi sesión activa. Si hace falta, dame el control para ingresar mis claves en el sitio. Nunca las pidas en el chat. En Gobiernos locales → Ejecución → Egresos → Reportes selecciona Ejecución de Egresos Consolidado del Ejercicio. Ajusta ejercicio '+a.slice(0,4)+', fechas, todos los filtros en Todos y Excel. Imprime una vez. Verifica título, municipio, período y los 11 importes al centavo con https://laha1476.github.io/presupuesto-totonicapan/control-egresos.html . '+(a.endsWith('-01-01')?'Si coincide todo, entra en https://laha1476.github.io/presupuesto-totonicapan/ → Cargar información → Carga rápida. Si el corte ya existe no lo reemplaces, avísame. Si es nuevo, guarda solo ese XLS e indica carga asistida. Si solicita clave de edición, dame el control. Verifica el nuevo corte tras volver a abrir el tablero.':'Solo informa el resultado, no modifiques el tablero.')+' Ante diferencias no guardes. Responde brevemente.';
+L.href='https://chatgpt.com/?q='+encodeURIComponent(T.value)
+}
+el('Start').onclick=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Guatemala',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(o=>[o.type,o.value]));A.max=B.max=B.value=p.year+'-'+p.month+'-'+p.day;A.value=p.year+'-01-01';el('Details').open=false;prepare();D.showModal()};
+A.oninput=B.oninput=prepare;el('Close').onclick=()=>D.close();
+C.onclick=async()=>{try{await navigator.clipboard.writeText(T.value);M.textContent='Solicitud copiada. Pégala en tu conversación de ChatGPT y envíala.'}catch{el('Details').open=true;T.focus();T.select();M.textContent='Copia el texto seleccionado y envíalo en tu chat.'}};
+L.onclick=()=>{M.textContent='Si el chat abre vacío, copiá la solicitud en Otras opciones de ChatGPT.'};
+el('Read').onclick=()=>location.reload();
+})();
+</script>
+<div class="statusline" id="statusLine"></div>
 
     <div class="hero">
       <div class="seal">
