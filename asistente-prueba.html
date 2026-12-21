@@ -570,6 +570,14 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 @media(max-width:590px){#am{width:100%;height:100dvh;margin:0;border-radius:0}#am .amTop{padding:calc(12px + env(safe-area-inset-top)) 14px 12px}#am #amFeed{padding:12px}#am .amBubble{margin-right:0}#am .amBar{padding:5px 10px}#am .amTop svg{width:34px}}
 @media(max-height:500px){#am .amTop svg,#am .amTop small,#am .amFoot small{display:none}#am .amTop,#am .amFoot{padding:4px 10px}#am .amTools{margin:0}}
 @media print{#amFab,#am{display:none!important}}
+
+#am .amFileResult{margin-top:14px;border-top:1px solid #c3d7f5;padding:10px 0;overflow-wrap:anywhere}
+#am .amFileResult input:not([hidden]),#am .amFileResult select,#am select.amKind{display:block;width:100%;max-width:100%;margin-top:10px;border:1px solid #bad1ea;padding:10px;font-size:16px}
+#am .amFileResult iframe{width:100%;height:40dvh;border:none;margin:10px 0}
+#am .amFileResult a{display:inline-block;padding:12px 0;color:#124c9d;font-weight:600}
+#am .amRows{max-height:30dvh;overflow:auto;margin:10px 0;font-size:14px}
+#am .amRows div{padding:10px 0;border-bottom:1px solid #e1ebf8}
+#am .amBubble input[hidden]{display:none}
 </style>
 <div class="amTop"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="13" fill="#ffffff22"/><path fill="white" d="M18 6Q19 20 31 21Q19 22 18 34Q16 22 5 21Q16 20 18 6M30 5Q30 11 36 12Q30 13 30 19Q29 13 24 12Q29 11 30 5"/></svg><div><h2 id="amName">Asistente municipal</h2><small>Totonicapán · Prueba local · Solo lectura</small></div><button id="amX" aria-label="Cerrar asistente">×</button></div>
 <div class="amBar"><label for="amDate">Corte</label><select id="amDate"></select><button id="amClear">Nueva charla</button></div>
@@ -577,7 +585,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 <div class="amFoot">
 <div class="amTools"><button id="amHelp">Preguntas</button><button id="amReports">5 consultas SICOIN GL</button><button id="amHistory">Historial</button></div>
 <form id="amForm"><input id="amQ" type="text" maxlength="260" autocomplete="off" aria-label="Pregunta sobre el presupuesto" placeholder="¿Cuánto queda disponible?"><button type="submit" aria-label="Enviar pregunta">↑</button></form>
-<small>Respuestas del tablero · ChatGPT se abre aparte</small>
+<small>Consultas locales · Sin acceso directo a SICOIN GL</small>
 </div>
 </dialog>
 
@@ -4430,20 +4438,93 @@ function node(tag,text,cls=''){const n=document.createElement(tag);n.textContent
 function button(parent,label,fn){const b=node('button',label);b.type='button';b.onclick=fn;parent.append(b)}
 function scroll(){feed.scrollTop=feed.scrollHeight}
 function bubble(text,mine=false){const b=node('div',text,'amBubble'+(mine?' amMine':''));feed.append(b);return b}
-function openModule(i){
- d.close();
- if(i===5){document.getElementById('glStart').click();return}
- document.getElementById('cgOpen').click();
- if(i>=0)document.querySelectorAll('#cgMenu .cgCard')[i].click()
+const titles=['Egresos consolidados','Ingresos dinámicos','Modificaciones pendientes','Reportes generales','Saldos CODEDE'];
+const guidance=[
+ 'El tablero muestra egresos acumulados. Para ver otro corte, elegí la fecha arriba.',
+ 'Adjuntá el reporte dinámico de ingresos. En Excel podés buscar una clase o un rubro, por ejemplo, «impuestos».',
+ 'Adjuntá el detalle de un expediente para revisarlo. El estado pendiente solo puede confirmarse en el listado actualizado de SICOIN GL.',
+ 'Elegí el tipo de reporte y adjuntá el archivo correspondiente.',
+ 'Adjuntá el reporte de cuentas escriturales. En Excel podés buscar por proyecto o programa. Un saldo de Q0 no permite saber si el desembolso llegó.'
+];
+let localURL='',generation=0;
+function clearAttachment(){
+ generation++;
+ if(localURL)URL.revokeObjectURL(localURL);
+ localURL='';
+ feed.querySelectorAll('.amFileResult').forEach(x=>x.remove())
 }
+function showFile(parent){
+ const fileInput=node('input','');fileInput.type='file';fileInput.hidden=true;fileInput.accept='.xls,.xlsx,.pdf';parent.append(fileInput);
+ button(parent,'Abrir PDF o Excel aquí',()=>fileInput.click());
+ fileInput.onchange=async()=>{
+  const f=fileInput.files[0];if(!f)return;fileInput.value='';clearAttachment();const gen=generation;
+  const out=node('div','','amFileResult');parent.append(out);out.textContent='Leyendo archivo…';scroll();
+  try{
+   if(!f.size||f.size>20*1024*1024||!/[.](pdf|xlsx?)$/i.test(f.name))throw Error();
+   const buf=await f.arrayBuffer();if(generation!==gen||!out.isConnected)return;
+   const sig=new Uint8Array(buf),pdf=/[.]pdf$/i.test(f.name);
+   if(pdf?String.fromCharCode(...sig.slice(0,5))!=='%PDF-':!((sig[0]===208&&sig[1]===207)||(sig[0]===80&&sig[1]===75)))throw Error();
+   out.replaceChildren(node('strong',f.name),node('small','Archivo local · Verificá entidad, período y título. No se guarda en el tablero.'));
+   localURL=URL.createObjectURL(new Blob([buf],{type:pdf?'application/pdf':'application/octet-stream'}));
+   if(pdf){
+    const frame=node('iframe','');frame.title='Reporte PDF';frame.src=localURL;out.append(frame);
+   }else{
+    const book=window.XLSX.read(buf,{type:'array',dense:true,cellHTML:false,cellFormula:false,sheetRows:10001});
+    const select=node('select',''),search=node('input',''),list=node('div','','amRows');
+    select.setAttribute('aria-label','Hoja del reporte');book.SheetNames.forEach((name,i)=>select.add(new Option(name,i)));
+    search.type='search';search.placeholder='Buscar en esta hoja';search.setAttribute('aria-label',search.placeholder);
+    out.append(select,search,node('small','Vista de las primeras 10,000 filas y 100 columnas. Se muestran hasta 30 coincidencias.'),list);
+    let rows=[];
+    function draw(){
+     const term=rgNorm(search.value.trim()),matches=rows.filter(x=>x.low.includes(term));
+     list.replaceChildren(node('strong',matches.length+' filas'+(term?' coincidentes':' con datos')));
+     for(const r of matches.slice(0,30))list.append(node('div','Fila '+r.i+' · '+r.str));
+    }
+    select.onchange=()=>{
+     const sheet=book.Sheets[book.SheetNames[select.selectedIndex]];rows=[];
+     sheet.slice(0,10000).forEach((row,i)=>{
+      const str=row?.slice(0,100).map(c=>c?.w??c?.v??'').filter(c=>String(c).trim()).join(' · ');
+      if(str)rows.push({i:i+1,str,low:rgNorm(str)})
+     });search.value='';draw()
+    };
+    search.oninput=draw;select.onchange()
+   }
+   const link=node('a','Descargar original');link.href=localURL;link.download=f.name;out.append(link);button(out,'Cerrar archivo',clearAttachment);
+  }catch{out.textContent='No pude leer el archivo. Elegí un PDF, XLS o XLSX válido de hasta 20 MB.'}
+  out.scrollIntoView({block:'nearest'})
+ }
+}
+function openModule(i){
+ if(i===5){d.close();document.getElementById('glStart').click();return}
+ if(!titles[i])return;
+ sync();if(!d.open)d.showModal();
+ const s=source();bubble(titles[i],true);
+ let text=guidance[i],label='Consulta local · Sin conexión directa a SICOIN GL';
+ if(i===0&&s){text=answer('Resumen del corte',s).text+'\n\n'+text;label='Corte '+day(s.periodEnd)+' · '+corteStatus(s).text}
+ else if(i===0)text='Todavía no hay datos del tablero. Podés abrir un archivo local o volver a consultar al terminar la carga.';
+ else text='Este reporte no está incluido en los cortes de egresos. '+text;
+ const b=bubble(text);b.append(node('small',label));
+ if(i===0&&s){
+ button(b,'Comparar con el corte anterior',()=>ask('Comparar con el anterior'));
+ button(b,'Ver obras sin devengado',()=>ask('Obras sin devengado'));
+ }
+ if(i===3){
+ const type=node('select','');type.setAttribute('aria-label','Tipo de reporte');type.className='amKind';
+ ['Ampliaciones y disminuciones','Transferencias presupuestarias','Ejecución de ingresos','Ejecución de egresos'].forEach(t=>type.add(new Option(t,t)));
+ const note=node('small','');type.onchange=()=>{clearAttachment();note.textContent='Archivo esperado · '+type.value};note.textContent='Archivo esperado · '+type.value;b.append(type,note)
+ }
+ showFile(b);
+ saved.push({q:titles[i],a:text,date:label});saved=saved.slice(-30);save();scroll()
+}
+document.addEventListener('amConsulta',e=>openModule(e.detail));
 function menu(){
  const grid=node('div','','amGrid');feed.append(grid);
  ['Resumen del corte','Saldo disponible','Comparar con el anterior','Obras sin devengado','Programas con baja ejecución','Saldo por pagar'].forEach(t=>button(grid,t,()=>ask(t)));scroll()
 }
 function modules(){
- bubble('Elegí el reporte. Podés revisar los parámetros, abrir un archivo o enviar la solicitud en ChatGPT.');
+ bubble('Elegí una consulta para verla en esta conversación. Egresos usa el corte seleccionado. Los demás reportes requieren un archivo local.');
  const grid=node('div','','amGrid');feed.append(grid);
- ['Egresos consolidados','Ingresos dinámicos','Modificaciones pendientes','Reportes generales','Saldos CODEDE','Actualizar egresos'].forEach((t,i)=>button(grid,t,()=>openModule(i)));scroll()
+ titles.forEach((t,i)=>button(grid,t,()=>openModule(i)));scroll()
 }
 function sync(){
  const list=state.snapshots||[],value=pick.value||currentSnapshot()?.periodEnd;
@@ -4454,7 +4535,7 @@ function sync(){
  if(!list.length)pick.add(new Option('Sin datos',''));
 }
 function greet(){
- sync();feed.replaceChildren();const s=source();
+ sync();clearAttachment();feed.replaceChildren();const s=source();
  intro=bubble(s?'¿Qué querés revisar del '+day(s.periodEnd)+'?\n\nPuedo calcular saldos, comparar con el corte anterior y buscar obras. Probá «Buscar Juchanep» o «Programa 11».':'Esperando los cortes del tablero. También podés consultar los reportes de SICOIN GL.');
  intro.append(node('small','Usá solo consultas presupuestarias. El historial conserva las últimas 30 preguntas en esta pestaña. No escribás contraseñas.'));
  menu();feed.scrollTop=0
@@ -4497,32 +4578,36 @@ function answer(raw,s){
  if(/disponible|queda|sin compromet/.test(t))return {text:'Saldo presupuestario disponible\n'+money(total.saldoDisponible)+'\n\nEs el monto sin comprometer. Para conocer la disponibilidad bancaria hay que consultar Tesorería.'};
  if(/por pagar|pendiente de pago|falta pagar/.test(t))return {text:'Saldo por pagar · '+money(total.saldoPorPagar)+'\n\nDevengado  '+money(total.devengado)+'\nPagado  '+money(total.pagado)};
  if(/resumen|ejecu|presupuesto|deveng|pagado|vigente|saldo|gastado|compromiso/.test(t))return {text:'Ejecución del ejercicio · '+pct(total)+'\n\n'+stats(total)+'\nPor devengar  '+money(total.saldoPorDevengar)};
- return {text:'La prueba local reconoce saldos, ejecución, obras, programas y cambios entre cortes. Para una pregunta abierta podés escribirla en ChatGPT.',other:true}
+ return {text:'La prueba local reconoce saldos, ejecución, obras, programas y cambios entre cortes. Para más opciones, tocá Preguntas o 5 consultas SICOIN GL.',other:true}
 }
 function prevOf(s){return state.snapshots[state.snapshots.indexOf(s)-1]}
 function save(){try{sessionStorage.setItem(key,JSON.stringify(saved))}catch{}}
 function ask(raw){
  const text=raw.trim();if(!text)return;
  if(/contrase|clave|password|token|api.key/i.test(text)){bubble('Por seguridad, no incluyás claves en el chat.');scroll();return}
- sync();const s=source(),res=answer(text,s);bubble(text,true);
+ sync();const s=source(),res=answer(text,s);
+ const which=titles.findIndex(t=>norm(t)===norm(text));
+ if(which>=0)return openModule(which);
+ if(res.action!==undefined&&res.action!==5)return openModule(res.action);
+ bubble(text,true);
  const b=bubble(res.text);const label=s&&res.action===undefined&&!res.other?'SICOIN GL · '+day(s.periodEnd)+' · '+corteStatus(s).text:'Orientación local';
  b.append(node('small',label));
  if(res.action!==undefined)button(b,res.label+' ›',()=>openModule(res.action));
- if(res.other)button(b,'Abrir ChatGPT ↗',()=>window.open('https://chatgpt.com/','_blank','noopener,noreferrer'));
+ if(res.other)button(b,'Preguntas disponibles',menu);
  saved.push({q:text,a:res.text,date:label});saved=saved.slice(-30);save();scroll()
 }
 el('Form').onsubmit=e=>{e.preventDefault();const text=q.value;q.value='';ask(text)};
 el('Help').onclick=menu;el('Reports').onclick=modules;
 el('History').onclick=()=>{
- feed.replaceChildren();bubble('Historial de esta pestaña · '+saved.length+' de 30');
+ clearAttachment();feed.replaceChildren();bubble('Historial de esta pestaña · '+saved.length+' de 30');
  if(saved.length)button(feed,'Borrar historial de esta pestaña',()=>{if(confirm('¿Borrar las preguntas y respuestas de esta pestaña?')){saved=[];save();greet()}});
  for(const item of saved.slice().reverse()){bubble(item.q,true);bubble(item.a).append(node('small',item.date))}
  feed.scrollTop=0
 };
 el('Clear').onclick=()=>{q.value='';greet()};
-el('X').onclick=()=>d.close();pick.onchange=()=>{bubble('Ahora consultás el '+day(pick.value)+'.');scroll()};
+d.addEventListener('close',clearAttachment);el('X').onclick=()=>d.close();pick.onchange=()=>{bubble('Ahora consultás el '+day(pick.value)+'.');scroll()};
 el('Fab').onclick=()=>{sync();if(!feed.childElementCount)greet();d.showModal()};
-new MutationObserver(()=>{if(d.open){const was=pick.value;sync();if(!was&&pick.value)greet()}}).observe(document.getElementById('periodSelect'),{childList:true});
+new MutationObserver(()=>{if(d.open){const was=pick.value;sync();if(!was&&pick.value&&feed.querySelectorAll('.amBubble').length===1)greet()}}).observe(document.getElementById('periodSelect'),{childList:true});
 window.addEventListener('DOMContentLoaded',()=>{if(!document.querySelector('dialog[open]'))el('Fab').click()});
 })();
 
@@ -4636,32 +4721,9 @@ window.addEventListener('DOMContentLoaded',()=>{if(!document.querySelector('dial
 <header><button id="cgClose" aria-label="Cerrar consultas">×</button><small>TOTONICAPÁN · 12100801</small><h2 id="cgTitle">Centro de consultas SICOIN GL</h2></header>
 <div class="cgMain">
 <div id="cgHome">
-<p>Elegí una consulta para preparar el reporte o abrir un archivo descargado.</p>
+<p>Elegí una opción para continuar dentro del asistente municipal.</p>
 <div id="cgMenu" class="cgGrid"></div>
-<details><summary>Historial de consultas</summary><p>Últimas 20 solicitudes abiertas o copiadas en este navegador. Tocá una para repetirla. No se guardan archivos ni se confirma la ejecución.</p><div id="cgLog"></div></details>
-</div>
-<div id="cgDetail" hidden>
-<button id="cgBack">‹ Todas las consultas</button>
-<div class="cgBox">
-<p id="cgInfo"></p>
-<label id="cgKindBox">Reporte<select id="cgKind"></select></label>
-<div id="cgDates" class="cgGrid"><label>Desde<input type="date" id="cgA"></label><label>Hasta<input type="date" id="cgB"></label></div>
-<label id="cgLimitBox">Clase máxima (00)<input type="number" id="cgLimit" min="0" max="99" value="15" required></label>
-<label>Formato solicitado<select id="cgFormat"></select></label>
-<div id="cgError" role="alert"></div>
-<div class="cgRow"><a id="cgAsk" class="primary" target="_blank" rel="noopener noreferrer">Consultar con ChatGPT ↗</a><button id="cgCopy">Copiar para mi chat</button></div>
-<div id="cgMsg" role="status"></div><p>Enviá la solicitud en ChatGPT y descargá allí el resultado. Ingresá tus claves únicamente en el sitio correspondiente.</p>
-<details id="cgReview"><summary>Ver solicitud</summary><textarea id="cgText" rows="7" readonly aria-label="Solicitud preparada"></textarea></details>
-<div class="cgRow"><a href="https://sicoingl.minfin.gob.gt/presentacion/login/frmLoginNuevo.aspx" target="_blank" rel="noopener noreferrer">Abrir SICOIN GL ↗</a><button id="cgUpdate">Actualizar egresos</button></div>
-</div>
-<div class="cgBox"><strong>Visualizar y descargar</strong>
-<p>Abrí un PDF o Excel de confianza desde tu dispositivo. La vista previa es local y no modifica el presupuesto.</p>
-<input type="file" id="cgFile" accept=".xls,.xlsx,.pdf" hidden>
-<div class="cgRow"><button id="cgPick">Seleccionar archivo</button><a id="cgSave" hidden>Descargar original</a><a id="cgView" target="_blank" rel="noopener" hidden>Abrir PDF ↗</a></div>
-<div id="cgPreview" role="status"></div></div>
-</div>
-
-</div>
+</div></div>
 </dialog>
 <script>
 (()=>{
@@ -4673,99 +4735,14 @@ const reports=[
 ['Reportes generales','Ampliaciones, disminuciones, transferencias e ingresos','M4 4h16v16H4zM4 9h16M4 14h16M10 9v11','#7047ae','#f0eaff'],
 ['Saldos CODEDE','Fondos por proyecto, pagos pendientes y desembolsos','M2 9l10-6 10 6H2zm3 3v6m5-6v6m4-6v6m5-6v6M2 21h20','#086884','#dcf4fa']
 ];
-const types=['Detalle de ampliaciones y disminuciones (R00816290)','Detalle de transferencias presupuestarias (R00816414)','Ejecución presupuestaria de ingresos','Ejecución de Egresos del Ejercicio'];
-const key='totonicapan.consultas.v1',date=x=>x.split('-').reverse().join('/'),today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
-let n=0,history=[],url='',sequence=0;
-try{const h=JSON.parse(localStorage.getItem(key));if(Array.isArray(h))history=h.filter(r=>r&&Number.isInteger(r.n)&&reports[r.n]&&typeof r.label==='string').slice(0,20)}catch{}
-function log(){
- $('Log').replaceChildren();
- if(!history.length)$('Log').textContent='Todavía no hay solicitudes.';
- history.forEach(r=>{const b=document.createElement('button');b.textContent=r.label;b.onclick=()=>choose(r.n,r);$('Log').append(b)});
-}
-function record(action){
- const label=[n===3?$('Kind').value:reports[n][0],$('Dates').hidden?date(today()):date($('A').value)+' – '+date($('B').value),$('Format').value,action].join(' · ');
- history.unshift({n,label,a:$('A').value,b:$('B').value,k:$('Kind').value,f:$('Format').value,l:$('Limit').value});history=history.slice(0,20);
- try{localStorage.setItem(key,JSON.stringify(history))}catch{$('Msg').textContent='Historial disponible solo durante esta sesión.'}
- log()
-}
-function reset(){
- sequence++;$('Preview').replaceChildren();$('File').value='';$('Msg').textContent='';
- for(const id of ['Save','View']){$(id).hidden=true;$(id).removeAttribute('href')}
- if(url)URL.revokeObjectURL(url);url=''
-}
-function home(){
- reset();$('Title').textContent='Centro de consultas SICOIN GL';$('Home').hidden=false;$('Detail').hidden=true;log();dialog.scrollTop=0
-}
-function choose(i,r={}){
- reset();n=i;const now=today();$('Home').hidden=true;$('Detail').hidden=false;$('Title').textContent=reports[i][0];
- $('Info').textContent=['Consultá el consolidado sin guardar. Para registrar un corte usá Actualizar egresos.','El filtro se aplica a CLASE. Por defecto incluye hasta la clase 15.','Consulta de hoy, solo lectura. Incluye el detalle de expedientes, funcionamiento e inversión.','Elegí un reporte y el período de consulta.','Saldos al momento de la consulta. Un saldo en cero no confirma que se haya recibido el desembolso.'][i];
- $('Dates').hidden=i===2||i===4;$('KindBox').hidden=i!==3;$('LimitBox').hidden=i!==1;$('Update').hidden=i!==0;
- $('A').max=$('B').max=now;$('A').value=r.a||now.slice(0,4)+'-01-01';$('B').value=r.b||now;$('Limit').value=r.l||'15';
- $('Kind').replaceChildren(...types.map(t=>new Option(t,t)));if(types.includes(r.k))$('Kind').value=r.k;
- const opts=i===0?['Excel (XLS)','PDF']:i===2?['PDF por expediente','Excel de análisis']:i===4?['Vista previa','PDF de análisis','Excel de análisis']:['PDF','Excel'];
- $('Format').replaceChildren(...opts.map(t=>new Option(t,t)));if(opts.includes(r.f))$('Format').value=r.f;
- $('Review').open=false;prepare();dialog.scrollTop=0;$('Back').focus({preventScroll:true})
-}
-function prepare(){
- const a=$('A').value,b=$('B').value,l=$('Limit').value,f=$('Format').value;
- const error=!$('Dates').hidden&&(!a||!b||a>b||b>today()||a.slice(0,4)!==b.slice(0,4))?'Elegí fechas en orden, del mismo ejercicio y hasta hoy.':n===1&&!$('Limit').validity.valid?'Indicá una clase entera entre 0 y 99.':'';
- $('Error').textContent=error;$('Copy').disabled=!!error;$('Ask').hidden=!!error;$('Text').value='';$('Msg').textContent='';
- if(error){$('Ask').removeAttribute('href');return}
- const instruction=[
- 'Egresos → Reportes → Ejecución de Egresos Consolidado del Ejercicio. Todos los filtros en Todos. Para XLS verifica los 11 importes al centavo con https://laha1476.github.io/presupuesto-totonicapan/control-egresos.html y señala diferencias.',
- 'Reportes → Dinámico de ejecución presupuestaria de ingresos. Graba una vez por filtro, en orden, Fecha Inicial >= inicio Y Fecha Final <= fin Y CLASE (00) <= '+l+' sin lógico final. Corte CLASE, agrupaciones SECCION, GRUPO y GRUPO1.',
- 'Consulta todas las páginas de Modificaciones Presupuestarias pendientes. Revisa cada expediente en PDF una vez. Resume tipo, número, monto, programa, proyecto, actividad y renglón. Separa funcionamiento e inversión. Señala saldos negativos solo con respaldo.',
- (['Modificaciones Presupuestarias','Modificaciones Presupuestarias','Ingresos','Egresos'][$('Kind').selectedIndex])+' → Reportes → '+$('Kind').value+'.',
- 'Tesorería → Administración de cuentas → Cuenta única del tesoro → Sel → Escriturales. Recorre todas las páginas una vez. Muestra saldos CODEDE por proyecto completo y programa ordinario o extraordinario con año. Separa positivos, ceros y negativos, totaliza e indica fecha. Cruza con control de desembolsos si está disponible. No infieras pagos por saldo cero. Muestra primero el resumen.'
- ][n];
- const prompt='Usa el navegador remoto en SICOIN GL para Municipalidad de Totonicapán (12100801). Reutiliza mi sesión o abre https://sicoingl.minfin.gob.gt/presentacion/login/frmLoginNuevo.aspx y dame el control para ingresar, sin pedir claves en el chat. Solo consulta, sin aprobar, guardar cortes ni modificar datos. '+($('Dates').hidden?'Estado actual, ejercicio '+today().slice(0,4)+'. ':'Ejercicio '+a.slice(0,4)+', del '+date(a)+' al '+date(b)+'. ')+(n===4?'':'Gobiernos locales → Ejecución → ')+instruction+' '+(f==='Vista previa'?'Solo muestra el resultado.':'Entrega un archivo descargable en '+f+'. Si no hay ese formato oficial, identifica cualquier informe derivado y conserva el original. Imprime solo una vez por reporte necesario.')+' Comprueba título, entidad y período o fecha de consulta. Ante diferencias detente y avísame.';
- $('Text').value=prompt;$('Ask').href='https://chatgpt.com/?q='+encodeURIComponent(prompt)
-}
+function choose(i){dialog.close();document.dispatchEvent(new CustomEvent('amConsulta',{detail:i}))}
 reports.forEach(([name,desc,path,ink,tint],i)=>{
  const b=document.createElement('button');b.className='cgCard';b.style.setProperty('--ink',ink);b.style.setProperty('--tint',tint);
  b.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><span><strong>'+name+'</strong><small>'+desc+'</small></span><i aria-hidden="true">›</i>';
  b.onclick=()=>choose(i);$('Menu').append(b)
 });
-$('Open').onclick=()=>{home();dialog.showModal()};
-$('Close').onclick=()=>dialog.close();dialog.onclose=reset;$('Back').onclick=home;
-for(const id of ['A','B','Limit','Kind','Format'])$(id).oninput=prepare;
-$('Ask').onclick=()=>record('Abierta en ChatGPT');
-$('Copy').onclick=async()=>{try{await navigator.clipboard.writeText($('Text').value);$('Msg').textContent='Solicitud copiada. Pegala en tu chat y enviala.';record('Copiada')}catch{$('Review').open=true;$('Text').select();$('Msg').textContent='Copiá el texto seleccionado.'}};
-$('Update').onclick=()=>{
- const a=$('A').value,b=$('B').value;if($('Error').textContent)return;
- dialog.close();document.getElementById('glStart').click();
- document.getElementById('glFrom').value=a;const end=document.getElementById('glUntil');end.value=b;end.dispatchEvent(new Event('input'))
-};
-$('Pick').onclick=()=>$('File').click();
-$('File').onchange=async()=>{
- const file=$('File').files[0];if(!file)return;reset();const token=sequence,box=$('Preview');
- try{
- if(!/\.(pdf|xlsx?)$/i.test(file.name)||file.size>20*1024*1024||!file.size)throw Error();
- const raw=await file.arrayBuffer();if(token!==sequence)return;
- const pdf=/\.pdf$/i.test(file.name),sig=new Uint8Array(raw);
- if(pdf?String.fromCharCode(...sig.slice(0,5))!=='%PDF-':!((sig[0]===208&&sig[1]===207)||(sig[0]===80&&sig[1]===75)))throw Error();
- url=URL.createObjectURL(new Blob([raw],{type:pdf?'application/pdf':'application/octet-stream'}));
- $('Save').href=url;$('Save').download=file.name;$('Save').hidden=false;
- if(pdf){
- $('View').href=url;$('View').hidden=false;const frame=document.createElement('iframe');frame.title='Vista previa PDF';frame.src=url;box.append(frame)
- }else{
- const book=window.XLSX.read(raw,{type:'array',sheetRows:101,cellHTML:false,cellFormula:false,dense:true});
- const sheets=document.createElement('select'),area=document.createElement('div'),note=document.createElement('p');
- sheets.setAttribute('aria-label','Hoja de Excel');book.SheetNames.forEach((name,i)=>sheets.add(new Option(name,i)));
- note.textContent='Vista parcial de las primeras 100 filas y 64 columnas. Descargá el original para consultar el libro completo.';
- area.className='cgTable';box.append(note,sheets,area);
- sheets.onchange=()=>{
- const sheet=book.Sheets[book.SheetNames[sheets.selectedIndex]],table=document.createElement('table');
- area.replaceChildren(table);
- for(const row of sheet.slice(0,100)){
- if(!row)continue;const tr=table.insertRow();
- for(let j=0;j<Math.min(row.length,64);j++)tr.insertCell().textContent=row[j]?.w??row[j]?.v??''
- }
- };sheets.onchange()
- }
- box.scrollIntoView({block:'nearest'})
- }catch{box.textContent='No se pudo mostrar el archivo. Verificá que sea PDF, XLS o XLSX de hasta 20 MB.'}
-};
+$('Open').onclick=()=>dialog.showModal();
+$('Close').onclick=()=>dialog.close();
 })();
 </script>
 </body>
