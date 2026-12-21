@@ -2,6 +2,14 @@
 <html lang="es-GT">
 <head>
 <meta charset="UTF-8">
+<meta name="referrer" content="no-referrer">
+<script>
+if(location.hash.startsWith('#ia=')){
+ const inbound=location.hash;
+ history.replaceState(null,'',location.pathname+location.search);
+ window.addEventListener('DOMContentLoaded',()=>window.dispatchEvent(new CustomEvent('municipalReturn',{detail:inbound})),{once:true});
+}
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Prueba · Asistente municipal — Totonicapán</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -577,6 +585,10 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 #am .amFileResult a{display:inline-block;padding:12px 0;color:#124c9d;font-weight:600}
 #am .amRows{max-height:30dvh;overflow:auto;margin:10px 0;font-size:14px}
 #am .amRows div{padding:10px 0;border-bottom:1px solid #e1ebf8}
+#am .autoCard{background:#fff;border:1px solid #c9ddf4;padding:14px}
+#am .autoCard small{display:block;color:#415c7a;margin:6px 0}
+#am .autoCard .oneTouch{background:#1055b2;color:white;font-size:16px;min-height:48px}
+#am .autoCard .setupAuto summary{padding-bottom:0}
 #am #amPhone{background:#114f9d;color:white}
 #am .amTools button{padding:6px;font-size:13px}
 #am .phoneBox,#am .safariBox{background:#f3f7fd;border-radius:12px;padding:11px;margin:12px 0;font:14px/1.45 system-ui}
@@ -594,9 +606,9 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 <div class="amBar"><label for="amDate">Corte</label><select id="amDate"></select><button id="amClear">Nueva charla</button></div>
 <div id="amFeed" role="log" aria-live="polite"></div>
 <div class="amFoot">
-<div class="amTools"><button id="amPhone">ChatGPT</button><button id="amHelp">Ideas</button><button id="amReports">SICOIN GL</button><button id="amHistory">Historial</button></div>
+<div class="amTools"><button id="amPhone">Manual</button><button id="amHelp">Ideas</button><button id="amReports">SICOIN GL</button><button id="amHistory">Historial</button></div>
 <form id="amForm"><input id="amQ" type="text" maxlength="260" autocomplete="off" aria-label="Pregunta sobre el presupuesto" placeholder="Escribí tu consulta"><button type="submit" aria-label="Enviar pregunta">↑</button></form>
-<small>Enviar ↑ consulta el tablero · ChatGPT usa Atajos</small>
+<small>↑ Consulta local · Manual usa el atajo anterior</small>
 </div>
 </dialog>
 
@@ -4464,6 +4476,88 @@ function clearAttachment(){
  localURL='';
  feed.querySelectorAll('.amFileResult').forEach(x=>x.remove())
 }
+const pendingKey='toto.ia.uno.v2',lifetime=15*60*1000;
+try{const old=JSON.parse(localStorage.getItem(pendingKey));if(old&&Date.now()-old.time>=lifetime)localStorage.removeItem(pendingKey)}catch{}
+const shortcutGuide=`Creá un atajo nuevo llamado Municipal IA Auto para recibir texto. Convertí la Entrada del atajo en diccionario con Obtener diccionario de la entrada. Guardalo en la variable Datos. Obtené el valor de la clave id de Datos y guardalo en la variable Identificador. Del mismo diccionario Datos obtené el valor de consulta. Usá solo ese valor como instrucción en Usar modelo con la extensión ChatGPT y salida de texto. Codificá la respuesta como Base64 sin saltos de línea y guardala en la variable Resultado. En una acción Texto construí esta dirección usando las dos variables reales, sin corchetes ni espacios:
+https://laha1476.github.io/presupuesto-totonicapan/asistente-prueba.html#ia=[Identificador].[Resultado]
+Conservá el punto entre las variables. Abrí esa dirección con Abrir URL. No uses el portapapeles. No devuelvas OK.`;
+function pack(id,consulta){
+ return 'shortcuts://run-shortcut?name=Municipal%20IA%20Auto&input=text&text='+encodeURIComponent(JSON.stringify({id,consulta}))
+}
+function decodeReply(hash,pending,now){
+ const m=/^#ia=([a-f0-9]{32})\.(.+)$/.exec(hash);
+ if(!m||!pending||pending.id!==m[1]||!(now>=pending.time&&now-pending.time<lifetime))throw Error('No pude vincular la respuesta. Iniciá y terminá la consulta en el mismo navegador de Safari, antes de 15 minutos.');
+ const data=decodeURIComponent(m[2]).replace(/\s/g,'');
+ if(!data||data.length>24000||!/^[A-Za-z0-9+/]+={0,2}$/.test(data))throw Error('Respuesta mal codificada. Revisá Base64 sin saltos de línea en Atajos.');
+ const result=new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(data),c=>c.charCodeAt(0))).trim();
+ if(!result||result==='OK')throw Error('El atajo debe devolver la respuesta del modelo en Base64.');
+ return result
+}
+function receiveAuto(hash){
+ if(!hash.startsWith('#ia='))return;
+ if(!d.open)d.showModal();
+ try{
+  const pending=JSON.parse(localStorage.getItem(pendingKey)||'null');
+  const text=decodeReply(hash,pending,Date.now());
+  localStorage.removeItem(pendingKey);
+  if(!pending.demo&&pending.day){const chosen=state.snapshots.find(x=>day(x.periodEnd)===pending.day);if(chosen)pick.value=chosen.periodEnd}const start=bubble(pending.demo?'Ensayo de regreso al chat':pending.label,true);
+  const result=bubble(text);
+  result.append(node('small',pending.demo?'Simulación local · No se usó ChatGPT.':'Texto recibido mediante Atajos · Verificá las cifras. No se agrega al historial.'));
+  if(pending.cut){
+   const ref=node('details','');ref.append(node('summary','Ver datos originales del tablero'),node('p',pending.cut));result.append(ref);
+   const amounts=str=>Array.from(str.matchAll(/Q\s*([\d,]+\.\d{2})/gi),a=>a[1].replaceAll(',',''));
+   const officialAmounts=amounts(pending.cut);
+   if(!pending.demo&&(!text.includes(pending.day)||!amounts(text).length||amounts(text).some(v=>!officialAmounts.includes(v))))result.append(node('strong','\nRevisá el análisis. Falta la fecha, faltan cifras o aparecen montos distintos del resumen.'));
+  }
+  requestAnimationFrame(()=>start.scrollIntoView({block:'start'}))
+ }catch(e){bubble('No se incorporó la respuesta. '+(e.message.startsWith('No pude')?e.message:'Revisá el identificador y la codificación Base64 del atajo.'));scroll()}
+}
+function autoPanel(parent,make,notice,sampleOnly=false){
+ const action=node('button','Consultar con IA');action.className='oneTouch';action.type='button';
+ const config=node('details','','setupAuto'),heading=node('summary','Crear Municipal IA Auto en el iPhone');
+ const steps=node('p','Una sola vez, abrí Atajos → + y pegá estas instrucciones en «Describir un atajo». Conservá Municipal IA para el modo manual. Usá Safari como navegador predeterminado y abrí el piloto allí.');
+ const guide=node('textarea','');guide.value=shortcutGuide;guide.readOnly=true;guide.rows=5;guide.setAttribute('aria-label','Instrucciones para crear el atajo automático');
+ config.append(heading,steps,guide);
+ button(config,'Copiar instrucciones',async()=>{try{await navigator.clipboard.writeText(shortcutGuide);notice.textContent='Instrucciones copiadas. Pegalas en Atajos → +.'}catch{guide.select();notice.textContent='Copiá el texto seleccionado.'}});
+ const message=node('small',sampleOnly?'Municipal IA Auto enviará a ChatGPT el texto de arriba, incluida la muestra de Excel. Solo usá datos públicos. La respuesta regresa en el fragmento del enlace.':'Usa Municipal IA Auto. Envía el resumen del corte y tu pregunta a Atajos para procesarlos con ChatGPT. Solo datos públicos. La respuesta viaja en el fragmento del enlace de regreso. iOS puede pedir autorización.');
+ function start(demo){
+  try{
+   const item=make();if(!item)return;
+   const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+   const url=pack(id,item.consulta);
+   if(url.length>7000)throw Error('Acortá la consulta o usá el modo manual.');
+   const old=JSON.parse(localStorage.getItem(pendingKey)||'null');
+   if(old&&Date.now()-old.time<lifetime&&!confirm('Hay una consulta pendiente. ¿Reemplazarla?'))return;
+   const state={id,time:Date.now(),cut:item.cut,day:item.day,label:item.label,demo};
+   localStorage.setItem(pendingKey,JSON.stringify(state));
+   setTimeout(()=>{try{if(JSON.parse(localStorage.getItem(pendingKey))?.id===id)localStorage.removeItem(pendingKey)}catch{}},lifetime);
+   notice.textContent='Esperando el regreso de Atajos. Si no se abre, revisá el nombre Municipal IA Auto o usá el modo manual.';
+   if(demo){
+    const data=btoa(String.fromCharCode(...new TextEncoder().encode('La aplicación recibió el mensaje de prueba. El regreso desde tu iPhone aún requiere probar Atajos.')));
+    location.hash='ia='+id+'.'+data;
+   }else location.assign(url)
+  }catch(e){notice.textContent=e.message?.startsWith('Acortá')?e.message:'No se pudo iniciar la consulta. Habilitá el almacenamiento en Safari o usá el modo manual.'}
+ }
+ action.onclick=()=>start(false);
+ button(config,'Probar regreso sin usar ChatGPT',()=>start(true));
+ parent.append(message,action,notice,config)
+}
+function autoCut(){
+ const s=source();
+ if(!s){bubble('Esperá a que aparezca la fecha del corte para consultar con IA.');scroll();return}
+ const question=q.value.trim()||'Explicá el corte en tres puntos y proponé tres verificaciones concretas.';
+ if(/contrase|clave|password|token|api.key|sk-[a-z0-9_-]{12}/i.test(question)){bubble('Retirá cualquier dato de acceso antes de continuar.');scroll();return}
+ const cut='Corte '+day(s.periodEnd)+' · '+corteStatus(s).text+'\n'+answer('Resumen del corte',s).text;
+ const consulta='Municipalidad de Totonicapán (12100801). Analizá únicamente este corte de egresos. Citá fecha, vigente, devengado, pagado, disponible y por pagar con importes exactos, sin recalcular desde porcentajes redondeados. No confundas presupuesto y caja. Si falta el corte indicá que faltan datos. No inventes ingresos ni atribuyas causas. En español, texto simple, máximo 900 caracteres.\n'+cut+'\nPregunta: '+question;
+ return {consulta,day:day(s.periodEnd),cut,label:'Egresos · '+day(s.periodEnd)}
+}
+function mountAuto(){
+ const wrap=node('div','','phoneBox autoCard'),notice=node('div','');notice.setAttribute('role','status');
+ wrap.append(node('strong','Egresos con ChatGPT · iPhone'),node('small','Escribí abajo una pregunta o dejala vacía para analizar el corte seleccionado.'));
+ autoPanel(wrap,autoCut,notice);feed.append(wrap)
+}
+window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#ia=')){const hash=location.hash;history.replaceState(null,'',location.pathname+location.search);receiveAuto(hash)}});
+
 function mobileBox(parent,topic='',excerpt=null){
  const box=node('section','','phoneBox');
  const heading=node('strong','ChatGPT en el iPhone');
@@ -4484,6 +4578,13 @@ function mobileBox(parent,topic='',excerpt=null){
  const launch=node('a','2 · Ejecutar Municipal IA');launch.hidden=true;
  const reply=node('textarea','');reply.rows=3;reply.placeholder='Pegá aquí la respuesta de ChatGPT';reply.setAttribute('aria-label','Respuesta copiada desde Atajos');
  box.append(heading,info,help,prompt,note);
+ if(excerpt&&sample){
+  const notify=node('div','');notify.setAttribute('role','status');
+  autoPanel(box,()=>{
+   if(!prompt.value.trim()||/contrase|password|api.key|sk-[a-z0-9_-]{12}/i.test(prompt.value)){notify.textContent='Revisá el texto y excluí credenciales.';return}
+   return {consulta:prompt.value.trim(),label:'Muestra de Excel · '+topic,day:'',cut:''}
+  },notify,true)
+ }
  const cancel=()=>{launch.hidden=true;launch.removeAttribute('href');status.textContent=''};
  prompt.oninput=cancel;
  button(box,'1 · Copiar consulta revisada',async()=>{
@@ -4602,7 +4703,7 @@ function greet(){
  sync();clearAttachment();feed.replaceChildren();const s=source();
  intro=bubble(s?'¿Qué querés revisar del '+day(s.periodEnd)+'?\n\nPuedo calcular saldos, comparar con el corte anterior y buscar obras. Probá «Buscar Juchanep» o «Programa 11».':'Esperando los cortes del tablero. También podés consultar los reportes de SICOIN GL.');
  intro.append(node('small','Usá solo consultas presupuestarias. El historial conserva las últimas 30 preguntas en esta pestaña. No escribás contraseñas.'));
- menu();feed.scrollTop=0
+ mountAuto();menu();feed.scrollTop=0
 }
 function answer(raw,s){
  const t=norm(raw),route=(i,label)=>({text:'Para esta consulta necesitás '+label+'. Revisá los parámetros antes de continuar. No se ha enviado ni guardado nada.',action:i,label});
@@ -4661,7 +4762,7 @@ function ask(raw){
  saved.push({q:text,a:res.text,date:label});saved=saved.slice(-30);save();scroll()
 }
 el('Form').onsubmit=e=>{e.preventDefault();const text=q.value;q.value='';ask(text)};
-el('Help').onclick=menu;el('Reports').onclick=modules;
+el('Help').onclick=()=>{mountAuto();menu()};el('Reports').onclick=modules;
 el('History').onclick=()=>{
  clearAttachment();feed.replaceChildren();bubble('Historial de esta pestaña · '+saved.length+' de 30');
  if(saved.length)button(feed,'Borrar historial de esta pestaña',()=>{if(confirm('¿Borrar las preguntas y respuestas de esta pestaña?')){saved=[];save();greet()}});
@@ -4671,7 +4772,8 @@ el('History').onclick=()=>{
 el('Clear').onclick=()=>{q.value='';greet()};
 d.addEventListener('close',clearAttachment);el('X').onclick=()=>d.close();pick.onchange=()=>{bubble('Ahora consultás el '+day(pick.value)+'.');scroll()};
 el('Fab').onclick=()=>{sync();if(!feed.childElementCount)greet();d.showModal()};
-new MutationObserver(()=>{if(d.open){const was=pick.value;sync();if(!was&&pick.value&&feed.querySelectorAll('.amBubble').length===1)greet()}}).observe(document.getElementById('periodSelect'),{childList:true});
+new MutationObserver(()=>{if(d.open){const was=pick.value;sync();if(!was&&pick.value&&feed.querySelectorAll('.amBubble').length===1&&!feed.querySelector('details[open]'))greet()}}).observe(document.getElementById('periodSelect'),{childList:true});
+window.addEventListener('municipalReturn',e=>{if(!d.open)el('Fab').click();receiveAuto(e.detail)});
 window.addEventListener('DOMContentLoaded',()=>{if(!document.querySelector('dialog[open]'))el('Fab').click()});
 })();
 
