@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      1.1.0
+// @version      1.2.0
 // @description  Abre rutas de reporte a petición del usuario. Nunca inicia sesión, imprime ni guarda.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @run-at       document-end
@@ -32,24 +32,32 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.1</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Abrí primero Menú de Opciones. Solo se usan controles visibles. No se imprime ni se guardan datos.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.2</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. No se imprime ni se guardan datos.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 
-// Keep the control inside the visual viewport on legacy desktop-sized pages.
+// Anchor the panel to the visible screen, including when Safari is zoomed.
+let panelAtTop=false;
 function placePanel(){
  const vv=window.visualViewport, scale=vv?.scale||1;
- host.style.left=((vv?.offsetLeft||0)+12/scale)+'px';
- host.style.top=((vv?.offsetTop||0)+12/scale)+'px';
- host.style.transform='scale('+(1/scale)+')';
+ const width=(vv?.width||window.innerWidth)*scale;
+ const height=(vv?.height||window.innerHeight)*scale;
  const details=root.querySelector('details');
- details.style.width=Math.min(320,(vv?.width||window.innerWidth)*scale-24)+'px';
- details.style.maxHeight=Math.max(120,(vv?.height||window.innerHeight)*scale-24)+'px';
+ details.style.width=Math.max(160,Math.min(details.open?320:240,width-24))+'px';
+ details.style.maxHeight=Math.max(80,height-24)+'px';
+ host.style.transform='scale('+(1/scale)+')';
+ host.style.left=((vv?.offsetLeft||0)+Math.max(12,width-details.offsetWidth-12)/scale)+'px';
+ host.style.top=((vv?.offsetTop||0)+(panelAtTop?12:Math.max(12,height-details.offsetHeight-12))/scale)+'px';
 }
 window.visualViewport?.addEventListener('resize',placePanel);
 window.visualViewport?.addEventListener('scroll',placePanel);
 window.addEventListener('resize',placePanel);
+root.querySelector('details').addEventListener('toggle',placePanel);
+const movePanel=document.createElement('button');movePanel.textContent='Mover panel arriba';
+status.before(movePanel);
+movePanel.onclick=()=>{panelAtTop=!panelAtTop;movePanel.textContent=panelAtTop?'Mover panel abajo':'Mover panel arriba';placePanel()};
+new ResizeObserver(placePanel).observe(root.querySelector('details'));
 placePanel();
 // Structural diagnostics: no field values, cookies, storage or URL parameters.
 function reportStructure(){
@@ -75,7 +83,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'1.1.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'1.2.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -107,8 +115,32 @@ function toggle(e){
  if(img.length===1)return img[0];
  return null
 }
+const egresosPath='/presentacion/reportes/frmEjecucionEgresosConsolidadoEjercicio.aspx';
+function reportFrame(){
+ const structural=new Set(['/presentacion/menu/heading.aspx','/presentacion/menu/frmmenu.aspx','/presentacion/menu/footer.htm','/presentacion/general/frmlistaejercicios.aspx']);
+ const candidates=docs().filter(d=>d!==document&&!structural.has(d.location.pathname.toLowerCase()));
+ const existing=candidates.filter(d=>d.location.pathname.toLowerCase()===egresosPath.toLowerCase());
+ if(existing.length===1)return existing[0];
+ if(candidates.length!==1)throw Error('No identifiqué un marco único para el reporte. Abrí el consolidado desde Menú de Opciones.');
+ return candidates[0];
+}
 async function open(){
  verify();
+ if(sel.selectedIndex===0){
+  const d=reportFrame();
+  if(d.location.pathname.toLowerCase()===egresosPath.toLowerCase()&&d.getElementById('FECHA_INICIO')&&d.getElementById('EJERCICIO_L')){
+   status.textContent='El consolidado ya está abierto. Podés preparar el Excel.';return;
+  }
+  d.defaultView.location.assign(egresosPath);
+  status.textContent='Abriendo el consolidado de egresos…';
+  for(let n=0;n<40;n++){
+   await wait(200);
+   if(docs().some(x=>x.location.pathname.toLowerCase()===egresosPath.toLowerCase()&&x.getElementById('FECHA_INICIO')&&x.getElementById('EJERCICIO_L'))){
+    status.textContent='Consolidado abierto. Tocá Preparar Excel de egresos.';return;
+   }
+  }
+  status.textContent='No pude confirmar que el formulario terminó de cargar. Revisá la pantalla y tu sesión de SICOIN.';return;
+ }
  const [, ...steps]=routes[sel.selectedIndex];steps.unshift('Gobiernos locales');
  let branch=null;
  for(let i=0;i<steps.length;i++){
