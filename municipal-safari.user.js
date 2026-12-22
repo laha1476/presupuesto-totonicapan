@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      1.2.0
-// @description  Abre rutas de reporte a petición del usuario. Nunca inicia sesión, imprime ni guarda.
+// @version      1.3.0
+// @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @run-at       document-end
 // @grant        none
@@ -32,7 +32,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.2</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. No se imprime ni se guardan datos.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.3</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -83,7 +83,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'1.2.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'1.3.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -183,5 +183,133 @@ async function prepare(){
  if(!get('Excel').checked||y.selectedOptions[0].text.trim()!==year)throw Error('Comprobá ejercicio y formato.');
  status.textContent='Revisá las dos fechas, ejercicio, filtros y Excel. Imprimí una sola vez si todo coincide.'
 }
+// XLS transfer stays in the iPhone browser. No credentials leave SICOIN.
+const appOrigin='https://laha1476.github.io',appURL=appOrigin+'/presupuesto-totonicapan/';
+const fileButton=document.createElement('button');fileButton.textContent='Elegir XLS ya descargado';
+const fileInput=document.createElement('input');fileInput.type='file';fileInput.accept='.xls';fileInput.hidden=true;
+const sendFileButton=document.createElement('button');sendFileButton.textContent='Llevar XLS a la aplicación';sendFileButton.hidden=true;
+const generateButton=document.createElement('button');generateButton.textContent='Generar XLS y llevar a aplicación';
+status.before(generateButton,fileButton,fileInput,sendFileButton);
+let selectedFile=null,transferBusy=false;
+function transferDates(){
+ verify();
+ if(sel.selectedIndex!==0)throw Error('Seleccioná Egresos.');
+ const d=reportFrame(),get=id=>d.getElementById(id);
+ if(d.location.pathname.toLowerCase()!==egresosPath.toLowerCase())throw Error('Abrí el consolidado de egresos.');
+ const iso=v=>{const m=String(v).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);if(!m)throw Error('Revisá las fechas.');const x=m[3]+'-'+m[2]+'-'+m[1];if(Number.isNaN(Date.parse(x+'T12:00:00Z'))||new Date(x+'T12:00:00Z').toISOString().slice(0,10)!==x)throw Error('Fecha inválida.');return x;};
+ const from=iso(get('FECHA_INICIO')?.value),to=iso(get('FECHA_FIN')?.value);
+ const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
+ if(!from.endsWith('-01-01')||from>to||to>today||from.slice(0,4)!==to.slice(0,4)||to.slice(0,4)!==today.slice(0,4)||get('EJERCICIO_L')?.selectedOptions[0]?.text.trim()!==to.slice(0,4))throw Error('Revisá el corte anual, las fechas y el ejercicio actual.');
+ if(!get('Excel')?.checked||['PROGRAMA','ACTIVIDAD','GRUPO'].some(k=>!/^tod[oa]s\b/.test(normal(get(k)?.selectedOptions[0]?.text))))throw Error('Seleccioná Excel y Todos en los tres filtros.');
+ return {d,from,to};
+}
+function checkXls(bytes){
+ const h=new Uint8Array(bytes);
+ if(bytes.byteLength<512||bytes.byteLength>20000000||![208,207,17,224,161,177,26,225].every((v,i)=>h[i]===v))throw Error('No se recibió un XLS original de SICOIN. No se repitió la impresión.');
+ return bytes;
+}
+function reportLink(html,base){
+ const d=new DOMParser().parseFromString(html,'text/html');
+ if(d.querySelector('input[type=password],#challenge-form')||/just a moment|access denied/i.test(d.title))throw Error('SICOIN solicitó iniciar sesión o verificar el acceso. No se reintentó la impresión.');
+ const values=[...d.querySelectorAll('a[href],iframe[src],frame[src],embed[src],object[data]')].map(e=>e.getAttribute('href')||e.getAttribute('src')||e.getAttribute('data'));
+ for(const s of d.scripts){
+  for(const m of s.textContent.matchAll(/(?:window\.)?open\s*\(\s*(['"])([^'"\r\n]+)\1\s*[,)]/g))values.push(m[2]);
+  for(const m of s.textContent.matchAll(/(?:window\.)?location(?:\.href)?\s*=\s*(['"])([^'"\r\n]+)\1\s*;/g))values.push(m[2]);
+ }
+ const links=new Set();
+ for(const raw of values)try{const u=new URL(raw,base);if(u.origin===location.origin&&!u.username&&!u.password&&/^\/presentacion\//i.test(u.pathname)&&/\/frmReportePDF\.aspx$/i.test(u.pathname))links.add(u.href);}catch{}
+ if(links.size!==1)throw Error('SICOIN devolvió una pantalla intermedia que todavía no reconozco. No se repitió la impresión; revisá Descargas antes de volver a generar.');
+ return [...links][0];
+}
+async function readLimited(response){
+ if(!response.ok)throw Error('SICOIN no entregó el archivo (HTTP '+response.status+'). No se reintentó.');
+ if(Number(response.headers.get('content-length'))>20000000)throw Error('El reporte supera 20 MB.');
+ const reader=response.body?.getReader();
+ if(!reader){const bytes=await response.arrayBuffer();if(bytes.byteLength>20000000)throw Error('El reporte supera 20 MB.');return bytes;}
+ let size=0;const chunks=[];
+ for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>20000000){await reader.cancel();throw Error('El reporte supera 20 MB.');}chunks.push(value);}
+ const out=new Uint8Array(size);let offset=0;for(const c of chunks){out.set(c,offset);offset+=c.length;}return out.buffer;
+}
+async function requestXls(info){
+ const {d,from,to}=info,form=d.getElementById('form1'),print=d.getElementById('grabar');
+ if(!form||form.method.toLowerCase()!=='post'||print?.type!=='image'||print.form!==form)throw Error('El formulario de impresión cambió. No se generó ningún reporte.');
+ const action=new URL(form.action,d.baseURI);
+ if(action.origin!==location.origin||action.pathname.toLowerCase()!==egresosPath.toLowerCase()||form.enctype!=='application/x-www-form-urlencoded')throw Error('El destino de impresión no coincide.');
+ const key='toto-xls-request:'+from+':'+to;
+ if(sessionStorage.getItem(key))throw Error('Este período ya se envió a generar en esta pestaña. Usá el XLS descargado; no se repetirá automáticamente.');
+ const body=new URLSearchParams();
+ for(const [k,v] of new d.defaultView.FormData(form)){if(typeof v!=='string')throw Error('El formulario contiene un archivo inesperado.');body.append(k,v);}
+ body.set('grabar.x','1');body.set('grabar.y','1');
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);
+ // Keep the marker even on timeout: the server may already have generated it.
+ sessionStorage.setItem(key,'sent');
+ try{
+  let response=await fetch(action.href,{method:'POST',body,credentials:'same-origin',mode:'same-origin',signal:controller.signal});
+  let bytes=await readLimited(response);
+  if(new Uint8Array(bytes)[0]===208)return checkXls(bytes);
+  const link=reportLink(new TextDecoder().decode(bytes),response.url);
+  response=await fetch(link,{credentials:'same-origin',mode:'same-origin',signal:controller.signal});
+  bytes=await readLimited(response);return checkXls(bytes);
+ }catch(err){if(err.name==='AbortError')throw Error('SICOIN tardó demasiado. La solicitud pudo haberse procesado; no se repetirá automáticamente.');throw err;}
+ finally{clearTimeout(timer);}
+}
+function connectApp(){
+ const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+ const child=window.open(appURL+'#sicoin-import='+token,'_blank');
+ if(!child)throw Error('Safari no abrió la aplicación. Permití esta ventana y volvé a tocar el botón; todavía no se imprimió.');
+ let closed=false,readyResolve,readyReject;
+ const waiters=new Map();
+ const ready=new Promise((resolve,reject)=>{readyResolve=resolve;readyReject=reject;});
+ const post=(type,extra={})=>child.postMessage({type,token,...extra},appOrigin);
+ const listener=e=>{
+  if(e.origin!==appOrigin||e.source!==child||e.data?.token!==token)return;
+  if(e.data.type==='sicoin-ready'){clearInterval(hello);clearTimeout(readyTimer);readyResolve();}
+  const pending=waiters.get(e.data.type+':'+(e.data.request||''));
+  if(pending){waiters.delete(e.data.type+':'+(e.data.request||''));clearTimeout(pending.timer);pending.resolve(e.data);}
+ };
+ window.addEventListener('message',listener);
+ const hello=setInterval(()=>post('sicoin-hello'),700);
+ const readyTimer=setTimeout(()=>{clearInterval(hello);readyReject(Error('No se confirmó la conexión con la aplicación. Volvé a SICOIN; no se imprimió.'));},45000);
+ function expect(type,request='',ms=150000){
+  return new Promise((resolve,reject)=>{
+   const key=type+':'+request,timer=setTimeout(()=>{waiters.delete(key);reject(Error('No se confirmó la recepción. Revisá la pestaña de la aplicación antes de volver a enviar.'));},ms);
+   waiters.set(key,{resolve,reject,timer});
+  });
+ }
+ return {ready,post,expect,close(){if(closed)return;closed=true;clearInterval(hello);clearTimeout(readyTimer);window.removeEventListener('message',listener);for(const p of waiters.values()){clearTimeout(p.timer);p.reject(Error('Conexión terminada.'));}waiters.clear();}};
+}
+async function transfer(generate){
+ if(transferBusy)return;
+ let conn;
+ try{
+  const info=transferDates();
+  if(!generate&&!selectedFile)throw Error('Elegí primero el XLS descargado.');
+  if(generate&&!confirm('¿Generar una sola vez el consolidado del '+info.from.split('-').reverse().join('/')+' al '+info.to.split('-').reverse().join('/')+' y llevarlo a la aplicación? Si el corte ya existe, no se imprimirá.'))return;
+  conn=connectApp();transferBusy=true;
+  generateButton.disabled=fileButton.disabled=sendFileButton.disabled=true;
+  status.textContent='Conectando con la aplicación en la otra pestaña…';
+  await conn.ready;
+  let bytes;
+  if(generate){
+   const pending=conn.expect('sicoin-checked','before-print',45000);conn.post('sicoin-check',{to:info.to,request:'before-print'});
+   const answer=await pending;
+   if(answer.error)throw Error(answer.error);
+   if(answer.exists){const message='El corte del '+info.to.split('-').reverse().join('/')+' ya está guardado. No se imprimió ni se reemplazó.';status.textContent=message;conn.post('sicoin-stage',{stage:'duplicate',to:info.to});return;}
+   conn.post('sicoin-stage',{stage:'generating'});status.textContent='Generando una sola vez el XLS…';
+   const fresh=transferDates();if(fresh.from!==info.from||fresh.to!==info.to)throw Error('Las fechas cambiaron. No se imprimió.');
+   bytes=await requestXls(fresh);
+  }else{bytes=checkXls(await selectedFile.arrayBuffer());}
+  const result=conn.expect('sicoin-result');conn.post('sicoin-file',{bytes,from:info.from,to:info.to});
+  conn.post('sicoin-stage',{stage:'checking'});
+  const answer=await result;status.textContent=answer.message;
+  if(answer.ok){selectedFile=null;fileInput.value='';sendFileButton.hidden=true;}
+ }catch(err){status.textContent=err.message;conn?.post('sicoin-stage',{stage:'stopped'});}
+ finally{conn?.close();transferBusy=false;generateButton.disabled=fileButton.disabled=sendFileButton.disabled=false;}
+}
+fileButton.onclick=()=>fileInput.click();
+fileInput.onchange=()=>{const f=fileInput.files[0];if(!f)return;if(!/\.xls$/i.test(f.name)||!f.size||f.size>20000000){selectedFile=null;sendFileButton.hidden=true;status.textContent='Elegí el XLS original de hasta 20 MB.';return;}selectedFile=f;sendFileButton.hidden=false;status.textContent='XLS seleccionado. Tocá Llevar XLS a la aplicación. No se imprimirá otro reporte.';};
+sendFileButton.onclick=()=>transfer(false);generateButton.onclick=()=>transfer(true);
+
 for(const [btn,fn] of [[nav,open],[excel,prepare]])btn.onclick=async()=>{nav.disabled=excel.disabled=true;try{await fn()}catch(e){status.textContent=e.message}finally{nav.disabled=excel.disabled=false}};
 })();
+
