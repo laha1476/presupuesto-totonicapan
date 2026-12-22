@@ -1,0 +1,38 @@
+name: Verify native iPhone prototype
+on:
+  push:
+    branches: [ios-native-prototype]
+    paths: [MunicipioTotonicapan-iOS-source.zip, .github/workflows/native-ios-check.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: native-build/MunicipioTotonicapan-iOS
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract source
+        working-directory: .
+        run: unzip -q MunicipioTotonicapan-iOS-source.zip -d native-build
+      - name: JavaScript validation
+        run: node Tests/native.test.cjs && node Tests/transfer-regression.cjs
+      - name: Select available iPhone simulator
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for k,vs in d["devices"].items() if "iOS" in k for x in vs if "iPhone" in x["name"]))')
+          echo "SIMULATOR_ID=$DEVICE" >> "$GITHUB_ENV"
+      - name: Compile and run XCTest
+        run: >-
+          xcodebuild test -project MunicipioTotonicapan.xcodeproj -scheme MunicipioTotonicapan
+          -destination "platform=iOS Simulator,id=$SIMULATOR_ID"
+          -resultBundlePath build/Tests.xcresult CODE_SIGNING_ALLOWED=NO
+      - name: Keep test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-iPhone-test-results
+          path: native-build/MunicipioTotonicapan-iOS/build/Tests.xcresult
+          if-no-files-found: ignore
