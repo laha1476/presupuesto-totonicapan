@@ -4486,7 +4486,10 @@ function pack(id,consulta){
 }
 function decodeReply(hash,pending,now){
  const m=/^#ia=([a-f0-9]{32})\.(.+)$/.exec(hash);
- if(!m||!pending||pending.id!==m[1]||!(now>=pending.time&&now-pending.time<lifetime))throw Error('No pude vincular la respuesta. Iniciá y terminá la consulta en el mismo navegador de Safari, antes de 15 minutos.');
+ if(!m)throw Error('No pude leer el enlace de regreso. Debe contener el identificador original, un punto y la respuesta Base64, sin espacios ni saltos de línea.');
+ if(!pending)throw Error('No pude encontrar la consulta pendiente en este navegador. Iniciá una consulta nueva aquí y dejá que Atajos regrese.');
+ if(pending.id!==m[1])throw Error('No pude vincular el identificador recibido con la consulta pendiente. Revisá que el enlace del atajo use el valor de id de la entrada original.');
+ if(!(now>=pending.time&&now-pending.time<lifetime))throw Error('No pude incorporar la respuesta porque venció la consulta. Iniciá otra consulta y completala antes de 15 minutos.');
  const data=decodeURIComponent(m[2]).replace(/\s/g,'');
  if(!data||data.length>24000||!/^[A-Za-z0-9+/]+={0,2}$/.test(data))throw Error('Respuesta mal codificada. Revisá Base64 sin saltos de línea en Atajos.');
  const result=new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(data),c=>c.charCodeAt(0))).trim();
