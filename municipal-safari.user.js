@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      1.0.0
+// @version      1.1.0
 // @description  Abre rutas de reporte a petición del usuario. Nunca inicia sesión, imprime ni guarda.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @run-at       document-end
@@ -30,12 +30,69 @@ function verify(){
  const str=normal(h?.body?.innerText);
  if(!str.includes('municipalidad de totonicapan')||!str.includes('ejercicio fiscal: '+new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date()).slice(0,4))||str.match(/\b12\d{6}\b/g)?.some(x=>x!=='12100801'))throw Error('Revisá entidad y ejercicio actual en el encabezado. No se hizo ningún cambio.')
 }
-const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;bottom:10px;right:10px;z-index:2147483630';document.documentElement.append(host);
+const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;max-width:min(320px,83vw);box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Abrí primero Menú de Opciones. Solo se usan controles visibles. No se imprime ni se guardan datos.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.1</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Abrí primero Menú de Opciones. Solo se usan controles visibles. No se imprime ni se guardan datos.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
+
+// Keep the control inside the visual viewport on legacy desktop-sized pages.
+function placePanel(){
+ const vv=window.visualViewport, scale=vv?.scale||1;
+ host.style.left=((vv?.offsetLeft||0)+12/scale)+'px';
+ host.style.top=((vv?.offsetTop||0)+12/scale)+'px';
+ host.style.transform='scale('+(1/scale)+')';
+ const details=root.querySelector('details');
+ details.style.width=Math.min(320,(vv?.width||window.innerWidth)*scale-24)+'px';
+ details.style.maxHeight=Math.max(120,(vv?.height||window.innerHeight)*scale-24)+'px';
+}
+window.visualViewport?.addEventListener('resize',placePanel);
+window.visualViewport?.addEventListener('scroll',placePanel);
+window.addEventListener('resize',placePanel);
+placePanel();
+// Structural diagnostics: no field values, cookies, storage or URL parameters.
+function reportStructure(){
+ const all=docs(), report=all.filter(d=>d.querySelector('#FECHA_INICIO')&&d.querySelector('#EJERCICIO_L'));
+ if(report.length!==1)throw Error('Abrí el formulario de egresos; esta comprobación no imprime.');
+ const d=report[0];
+ if(d.querySelector('input[type=password]'))throw Error('La comprobación no se ejecuta en pantallas de ingreso.');
+ function path(raw,base){
+  try{const u=new URL(raw,base);if(u.origin!==location.origin)return '[otro origen]';return u.pathname.replace(/\([A-Za-z]\([^)]*\)\)/g,'[sesion]');}catch{return '[sin ruta]'}
+ }
+ function calls(el,event){
+  const code=el.getAttribute(event)||'';
+  return [...new Set([...code.matchAll(/\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(/g)].map(m=>m[1]))].slice(0,15);
+ }
+ const controls=[...d.querySelectorAll('button,input[type=submit],input[type=image],a,img')].filter(visible).filter(e=>{
+  const t=[e.id,e.getAttribute('name'),e.getAttribute('alt'),e.getAttribute('title'),e.getAttribute('src'),e.textContent].join(' ');
+  return e.matches('button,input[type=submit],input[type=image]')||/imprim|print|reporte|report/i.test(t);
+ }).slice(0,20).map(e=>{
+  const link=e.closest('a');
+  return {tag:e.tagName,id:e.id||'',name:e.getAttribute('name')||'',type:e.getAttribute('type')||'',
+   image:e.getAttribute('src')?path(e.getAttribute('src'),d.baseURI):null,
+   link:link&&/^https?:/i.test(link.href)?path(link.href,d.baseURI):null,
+   calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
+   javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
+ });
+ return {version:'1.1.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+  frames:all.map(x=>path(x.location.href,location.href)),
+  forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
+   submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
+  controls,scripts:[...d.scripts].filter(e=>e.src).map(e=>path(e.src,d.baseURI)),
+  note:'Sin valores de campos, contraseñas, cookies ni parámetros. No se generó ningún reporte.'};
+}
+const diagnose=document.createElement('button');diagnose.textContent='Revisar conexión (una vez)';
+status.before(diagnose);
+const diagnosticBox=document.createElement('div');diagnosticBox.hidden=true;
+const diagnosticText=document.createElement('textarea');diagnosticText.readOnly=true;
+diagnosticText.setAttribute('aria-label','Comprobación técnica sin credenciales');
+diagnosticText.style.cssText='box-sizing:border-box;width:100%;height:160px;margin-top:10px;font:12px monospace;color:#123;background:white';
+const copyDiagnostic=document.createElement('button');copyDiagnostic.textContent='Copiar comprobación';
+diagnosticBox.append(diagnosticText,copyDiagnostic);status.after(diagnosticBox);
+diagnose.onclick=()=>{try{diagnosticText.value=JSON.stringify(reportStructure(),null,2);diagnosticBox.hidden=false;status.textContent='Copiá esta comprobación y compartila en el chat de configuración. No incluye claves y no imprime ni guarda datos.';}catch(e){status.textContent=e.message;}};
+copyDiagnostic.onclick=async()=>{try{await navigator.clipboard.writeText(diagnosticText.value);status.textContent='Comprobación copiada. Pegala en el chat de configuración.';}catch{diagnosticText.focus();diagnosticText.select();status.textContent='Mantené presionado el texto seleccionado y elegí Copiar.';}};
+
 function choices(label){
  const hits=[];
  for(const d of docs()){
