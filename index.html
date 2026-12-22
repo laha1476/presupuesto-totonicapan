@@ -4801,6 +4801,12 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
       if(r.error||!Array.isArray(r.data))throw Error('No se pudo comprobar si el corte ya existe. No se guardó nada.');
       return r.data.length>0;
     }
+    function readTransferredReport(bytes){
+      if(typeof XLSX==='undefined')throw Error('No cargó el lector de Excel. Recargá la aplicación y volvé a enviar el archivo.');
+      const wb=XLSX.read(new Uint8Array(bytes),{type:'array',dense:true,cellFormula:false,cellHTML:false,sheets:0});
+      const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''});
+      return parseExcelSicoin(rows);
+    }
     async function strictCheck(bytes,from,to){
       const response=await fetch('control-egresos.html',{credentials:'same-origin'});
       if(!response.ok)throw Error('No se pudo cargar el verificador de los 11 importes.');
@@ -4846,7 +4852,12 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
         if(!(msg.bytes instanceof ArrayBuffer)||msg.bytes.byteLength<512||msg.bytes.byteLength>20000000)throw Error('Se requiere un XLS original de hasta 20 MB.');
         const head=new Uint8Array(msg.bytes);
         if(![208,207,17,224,161,177,26,225].every((v,i)=>head[i]===v))throw Error('El archivo recibido no es el XLS original.');
-        const from=msg.from,to=msg.to;
+        let from=msg.from,to=msg.to,result=null;
+        if(msg.inferPeriod===true){
+          notice.textContent='Leyendo las fechas del XLS que seleccionaste…';
+          result=readTransferredReport(msg.bytes);
+          from=result.period?.periodStart;to=result.period?.periodEnd;
+        }
         if(!dateOK(from)||!dateOK(to)||!from.endsWith('-01-01')||from>to||from.slice(0,4)!==to.slice(0,4))throw Error('Las fechas del corte anual no son válidas.');
         const checked=await strictCheck(msg.bytes,from,to);
         if(!checked.ok)throw Error('Hay diferencias en los 11 importes. No se guardó nada.');
@@ -4855,9 +4866,7 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
           notice.textContent='XLS recibido y verificado: los 11 importes coinciden. El corte del '+fmtDate(to)+' ya existe; no se reemplazó ni se guardó otra copia.';
           reply('sicoin-result',{ok:true,duplicate:true,message:notice.textContent});return;
         }
-        const wb=XLSX.read(new Uint8Array(msg.bytes),{type:'array',dense:true,cellFormula:false,cellHTML:false,sheets:0});
-        const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''});
-        const result=parseExcelSicoin(rows);
+        result=result||readTransferredReport(msg.bytes);
         const mapped=FIELDS.map(k=>Math.round(result.grandTotal[k]*100));mapped.splice(7,0,checked.sum[7]);
         if(result.period?.periodStart!==from||result.period?.periodEnd!==to||!result.programas.length||!mapped.every((v,i)=>v===checked.official[i]))throw Error('La vista previa no coincide con el verificador. No se guardó nada.');
         result.validation={ok:true,partial:false,maxDiff:0,diffs:{},officialTotal:{},computedTotal:result.grandTotal};

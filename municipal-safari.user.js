@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      1.3.0
+// @version      1.4.0
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @run-at       document-end
@@ -32,7 +32,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.3</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.4</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -83,7 +83,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'1.3.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'1.4.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -282,7 +282,7 @@ async function transfer(generate){
  if(transferBusy)return;
  let conn;
  try{
-  const info=transferDates();
+  const info=generate?transferDates():null;
   if(!generate&&!selectedFile)throw Error('Elegí primero el XLS descargado.');
   if(generate&&!confirm('¿Generar una sola vez el consolidado del '+info.from.split('-').reverse().join('/')+' al '+info.to.split('-').reverse().join('/')+' y llevarlo a la aplicación? Si el corte ya existe, no se imprimirá.'))return;
   conn=connectApp();transferBusy=true;
@@ -299,7 +299,7 @@ async function transfer(generate){
    const fresh=transferDates();if(fresh.from!==info.from||fresh.to!==info.to)throw Error('Las fechas cambiaron. No se imprimió.');
    bytes=await requestXls(fresh);
   }else{bytes=checkXls(await selectedFile.arrayBuffer());}
-  const result=conn.expect('sicoin-result');conn.post('sicoin-file',{bytes,from:info.from,to:info.to});
+  const result=conn.expect('sicoin-result');conn.post('sicoin-file',generate?{bytes,from:info.from,to:info.to}:{bytes,inferPeriod:true});
   conn.post('sicoin-stage',{stage:'checking'});
   const answer=await result;status.textContent=answer.message;
   if(answer.ok){selectedFile=null;fileInput.value='';sendFileButton.hidden=true;}
@@ -307,7 +307,7 @@ async function transfer(generate){
  finally{conn?.close();transferBusy=false;generateButton.disabled=fileButton.disabled=sendFileButton.disabled=false;}
 }
 fileButton.onclick=()=>fileInput.click();
-fileInput.onchange=()=>{const f=fileInput.files[0];if(!f)return;if(!/\.xls$/i.test(f.name)||!f.size||f.size>20000000){selectedFile=null;sendFileButton.hidden=true;status.textContent='Elegí el XLS original de hasta 20 MB.';return;}selectedFile=f;sendFileButton.hidden=false;status.textContent='XLS seleccionado. Tocá Llevar XLS a la aplicación. No se imprimirá otro reporte.';};
+fileInput.onchange=()=>{const f=fileInput.files[0];if(!f)return;if(!/\.xls$/i.test(f.name)||!f.size||f.size>20000000){selectedFile=null;sendFileButton.hidden=true;status.textContent='Elegí el XLS original de hasta 20 MB.';return;}selectedFile=f;sendFileButton.hidden=false;status.textContent='XLS seleccionado. Tocá Llevar XLS a la aplicación. Las fechas se leerán del archivo; no necesitás abrir el reporte ni imprimir otra vez.';};
 sendFileButton.onclick=()=>transfer(false);generateButton.onclick=()=>transfer(true);
 
 for(const [btn,fn] of [[nav,open],[excel,prepare]])btn.onclick=async()=>{nav.disabled=excel.disabled=true;try{await fn()}catch(e){status.textContent=e.message}finally{nav.disabled=excel.disabled=false}};
