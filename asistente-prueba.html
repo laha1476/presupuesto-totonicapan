@@ -4504,7 +4504,8 @@ function receiveAuto(hash){
   const text=decodeReply(hash,pending,Date.now());
   localStorage.removeItem(pendingKey);
   if(!pending.demo&&pending.day){const chosen=state.snapshots.find(x=>day(x.periodEnd)===pending.day);if(chosen)pick.value=chosen.periodEnd}const start=bubble(pending.demo?'Ensayo de regreso al chat':pending.label,true);
-  const result=bubble(text);
+  const result=bubble('');
+  for(const part of text.split(/(\*\*[^*]+\*\*)/g))result.append(part.startsWith('**')&&part.endsWith('**')?node('strong',part.slice(2,-2)):document.createTextNode(part));
   result.append(node('small',pending.demo?'Simulación local · No se usó ChatGPT.':'Texto recibido mediante Atajos · Verificá las cifras. No se agrega al historial.'));
   if(pending.cut){
    const ref=node('details','');ref.append(node('summary','Ver datos originales del tablero'),node('p',pending.cut));result.append(ref);
@@ -4512,6 +4513,7 @@ function receiveAuto(hash){
    const officialAmounts=amounts(pending.cut);
    if(!pending.demo&&(!text.includes(pending.day)||!amounts(text).length||amounts(text).some(v=>!officialAmounts.includes(v))))result.append(node('strong','\nRevisá el análisis. Falta la fecha, faltan cifras o aparecen montos distintos del resumen.'));
   }
+  if(!pending.demo)result.append(node('small','Guía de lectura: disponible = presupuesto sin comprometer; por devengar = comprometido pendiente de devengar; por pagar = devengado pendiente de pago. Este corte no informa el dinero en bancos.'));
   requestAnimationFrame(()=>start.scrollIntoView({block:'start'}))
  }catch(e){bubble('No se incorporó la respuesta. '+(e.message.startsWith('No pude')?e.message:'Revisá el identificador y la codificación Base64 del atajo.'));scroll()}
 }
@@ -4551,7 +4553,7 @@ function autoCut(){
  const question=q.value.trim()||'Explicá el corte en tres puntos y proponé tres verificaciones concretas.';
  if(/contrase|clave|password|token|api.key|sk-[a-z0-9_-]{12}/i.test(question)){bubble('Retirá cualquier dato de acceso antes de continuar.');scroll();return}
  const cut='Corte '+day(s.periodEnd)+' · '+corteStatus(s).text+'\n'+answer('Resumen del corte',s).text;
- const consulta='Municipalidad de Totonicapán (12100801). Analizá únicamente este corte de egresos. Citá fecha, vigente, devengado, pagado, disponible y por pagar con importes exactos, sin recalcular desde porcentajes redondeados. No confundas presupuesto y caja. Si falta el corte indicá que faltan datos. No inventes ingresos ni atribuyas causas. En español, texto simple, máximo 900 caracteres.\n'+cut+'\nPregunta: '+question;
+ const consulta='Municipalidad de Totonicapán (12100801). Respondé la pregunta usando únicamente el corte de egresos adjunto. Citá fecha e importes exactos, sin recalcular desde porcentajes redondeados. Definiciones obligatorias de este reporte: DISPONIBLE es saldo presupuestario SIN COMPROMETER; no es dinero en caja o bancos. POR DEVENGAR es saldo YA COMPROMETIDO pendiente de devengar; nunca lo llames sin comprometer. POR PAGAR es lo devengado pendiente de pago. EJECUTADO se refiere aquí al devengado, no al avance físico. No sustituyas el disponible por vigente menos devengado; no afirmes que devengado más por devengar suman el vigente. Este reporte no prueba liquidez, conciliación bancaria, ausencia de atrasos ni regularidad de los pagos. Para eso faltan datos de Tesorería, bancos, vencimientos y respaldos. La coincidencia con el total oficial solo valida los importes del corte. No inventes ingresos ni causas. Si faltan datos para responder, indicá cuáles. Español, texto simple sin Markdown ni asteriscos, máximo 1200 caracteres.\n'+cut+'\nPregunta: '+question;
  return {consulta,day:day(s.periodEnd),cut,label:'Egresos · '+day(s.periodEnd)}
 }
 function mountAuto(){
