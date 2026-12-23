@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      1.5.0
+// @version      1.6.0
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @run-at       document-end
@@ -32,7 +32,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.5</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.6</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -61,8 +61,8 @@ new ResizeObserver(placePanel).observe(root.querySelector('details'));
 placePanel();
 // Structural diagnostics: no field values, cookies, storage or URL parameters.
 function reportStructure(){
- const all=docs(), report=all.filter(d=>d.querySelector('#FECHA_INICIO')&&d.querySelector('#EJERCICIO_L'));
- if(report.length!==1)throw Error('Abrí el formulario de egresos; esta comprobación no imprime.');
+ const all=docs(), report=[profileDocument()];
+ if(report.length!==1)throw Error('Abrí el reporte seleccionado; esta comprobación no imprime.');
  const d=report[0];
  if(d.querySelector('input[type=password]'))throw Error('La comprobación no se ejecuta en pantallas de ingreso.');
  function path(raw,base){
@@ -83,7 +83,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'1.5.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'1.6.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -349,5 +349,229 @@ fileInput.onchange=()=>{const f=fileInput.files[0];if(!f)return;if(!/\.xls$/i.te
 sendFileButton.onclick=()=>transfer(false);generateButton.onclick=()=>transfer(true);
 
 for(const [btn,fn] of [[nav,open],[excel,prepare]])btn.onclick=async()=>{nav.disabled=excel.disabled=true;try{await fn()}catch(e){status.textContent=e.message}finally{nav.disabled=excel.disabled=false}};
-})();
+// Report-specific actions, verified against the SICOIN forms on 22/12/2026.
+const profiles=[
+ {name:'Egresos',kind:'expenses',entry:'/presentacion/reportes/frmEjecucionEgresosConsolidadoEjercicio.aspx?ID=00822333',form:'frmEjecucionEgresosConsolidadoEjercicio.aspx',prepare:'Preparar Excel de egresos',download:'Descargar Excel de egresos',importable:true},
+ {name:'Ingresos',kind:'dynamic',entry:'/presentacion/reportes/frmFrRepDinamicoIngresos.aspx?ID=00818213',form:'frmReporteDinamicoIngresos.aspx',prepare:'Preparar ingresos: fechas y clases hasta 15',download:'Generar Excel de ingresos'},
+ {name:'Pendientes',kind:'pending',entry:'/presentacion/general/frmMantenimiento.aspx?ID=00815977',reportID:'00815977',prepare:'Revisar expedientes pendientes',download:'Abrir impresión del expediente seleccionado'},
+ {name:'Ampliaciones',kind:'parameters',entry:'/presentacion/reportes/frmCriterioReporteDS.aspx?ID=00816290',reportID:'00816290',prepare:'Preparar Excel de ampliaciones',download:'Generar Excel de ampliaciones'},
+ {name:'Transferencias',kind:'parameters',entry:'/presentacion/reportes/frmCriterioReporteDS.aspx?ID=00816414',reportID:'00816414',prepare:'Preparar Excel de transferencias',download:'Generar Excel de transferencias'},
+ {name:'Ingresos del ejercicio',kind:'parameters',entry:'/presentacion/Reportes/frmCriterioReporteDS.aspx?ID=00815432',reportID:'00815432',prepare:'Preparar Excel de ingresos del ejercicio',download:'Generar Excel de ingresos del ejercicio'},
+ {name:'Egresos del ejercicio',kind:'expenses',entry:'/presentacion/reportes/frmEjecucionEgresosEjercicio.aspx?ID=00819812',form:'frmEjecucionEgresosEjercicio.aspx',prepare:'Preparar Excel de egresos del ejercicio',download:'Generar Excel de egresos del ejercicio'},
+ {name:'CODEDE',kind:'accounts',entry:'/presentacion/general/frmMantenimiento.aspx?ID=00814267',reportID:'00814610',prepare:'Abrir cuentas escriturales',download:'Exportar cuentas escriturales para Excel (CSV)'}
+];
+const currentProfile=()=>profiles[sel.selectedIndex];
+const currentDay=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
+const toDMY=s=>s.split('-').reverse().join('/');
+const rangeBox=document.createElement('div');
+rangeBox.innerHTML='<label style="display:block;margin-top:8px">Desde <input type="date" aria-label="Fecha inicial del reporte"></label><label style="display:block">Hasta <input type="date" aria-label="Fecha final del reporte"></label>';
+rangeBox.querySelectorAll('input').forEach(e=>e.style.cssText='font:16px system-ui;max-width:100%;box-sizing:border-box;padding:6px');
+const [rangeFrom,rangeTo]=rangeBox.querySelectorAll('input');
+rangeFrom.value=currentDay().slice(0,4)+'-01-01';rangeTo.value=currentDay();nav.after(rangeBox);
+const exportListButton=document.createElement('button');exportListButton.textContent='Exportar lista de pendientes para Excel (CSV)';status.before(exportListButton);
+const help=document.createElement('p');help.style.fontSize='12px';status.after(help);
+let actionBusy=false;
+function updateActions(){
+ const p=currentProfile();
+ nav.textContent='Abrir '+p.name;excel.textContent=p.prepare;downloadButton.textContent=p.download;
+ generateButton.textContent='Generar consolidado y actualizar aplicación';
+ generateButton.hidden=fileButton.hidden=!p.importable;
+ sendFileButton.hidden=!p.importable||!selectedFile;
+ exportListButton.hidden=p.kind!=='pending';
+ rangeBox.hidden=['pending','accounts'].includes(p.kind);
+ help.textContent=p.importable?'Actualizar aplicación solo carga el consolidado de egresos. Descargar Excel guarda el archivo sin abrir la aplicación.':p.kind==='accounts'?'Exporta todas las cuentas escriturales y todas sus páginas para revisar CODEDE sin omitir otras fuentes. CSV compatible con Excel; no es un XLS oficial.':p.kind==='pending'?'Seleccioná un expediente SOLICITADO o PENDIENTE antes de imprimir. La exportación CSV contiene la lista completa; no aprueba ni modifica expedientes.':'La descarga usa el Excel original de SICOIN. Este reporte se consulta aparte: no reemplaza el corte de egresos de la aplicación.';
+ placePanel();
+}
+sel.onchange=()=>{if(actionBusy||transferBusy)return;diagnosticBox.hidden=true;status.textContent='Seleccionado: '+currentProfile().name+'. Tocá Abrir para cargar su formulario.';updateActions()};
+function range(){
+ const from=rangeFrom.value,to=rangeTo.value,day=currentDay();
+ const valid=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T12:00:00Z'))&&new Date(s+'T12:00:00Z').toISOString().slice(0,10)===s;
+ if(!valid(from)||!valid(to)||from>to||to>day||from.slice(0,4)!==day.slice(0,4)||to.slice(0,4)!==day.slice(0,4))throw Error('Elegí fechas válidas del ejercicio actual, desde ≤ hasta y sin fechas futuras.');
+ return {from,to,year:day.slice(0,4)};
+}
+function documentID(d){return new URL(d.location.href).searchParams.get('ID')||new URL(d.location.href).searchParams.get('id')}
+function profileDocument(p=currentProfile()){
+ const candidates=docs().filter(d=>{
+  const path=d.location.pathname.toLowerCase();
+  if(p.form)return path.endsWith('/'+p.form.toLowerCase());
+  if(p.kind==='parameters')return path.endsWith('/frmparamreporte.aspx')&&documentID(d)===p.reportID;
+  return path.endsWith('/frmmantenimiento.aspx')&&documentID(d)===p.reportID;
+ });
+ if(candidates.length!==1)throw Error('Abrí '+p.name+' y esperá a que termine de cargar. No se generó ningún reporte.');
+ if(candidates[0].querySelector('input[type=password]'))throw Error('Primero ingresá a SICOIN.');
+ return candidates[0];
+}
+async function until(test,message,ms=20000){
+ const end=Date.now()+ms;while(Date.now()<end){const value=test();if(value)return value;await wait(200)}throw Error(message);
+}
+async function openSelected(){
+ verify();const p=currentProfile(),u=new URL(p.entry,location.origin);
+ const menu=docs().find(d=>/\/menu\/frmmenu.aspx$/i.test(d.location.pathname));
+ const matches=menu?[...menu.querySelectorAll('a[id^="itemTextLink"]')].filter(a=>{
+  const href=(a.getAttribute('href')||'').replace(/\\/g,'');
+  const m=href.match(/cambiarUrl\(['"]([^'"]+)/i);if(!m)return false;
+  const target=new URL(m[1],menu.baseURI);
+  return target.origin===u.origin&&target.pathname.toLowerCase()===u.pathname.toLowerCase()&&target.searchParams.get('ID')===u.searchParams.get('ID');
+ }):[];
+ if(matches.length>1)throw Error('SICOIN mostró rutas duplicadas. Abrí el reporte desde su menú.');
+ status.textContent='Abriendo '+p.name+'…';
+ if(matches.length===1)matches[0].click();
+ else{
+  const heading=docs().find(d=>/\/menu\/heading.aspx$/i.test(d.location.pathname));
+  const target=heading?.querySelector('iframe#paginas,frame#paginas');
+  if(!target)throw Error('No encontré el área de reportes. Abrí Menú de Opciones y volvé a intentar.');
+  target.src=u.href;
+ }
+ await until(()=>{
+  try{if(p.kind==='accounts')return docs().find(d=>documentID(d)==='00814267'&&d.getElementById('DataGrid1'));return profileDocument(p)}catch{return null}
+ },'La ruta se abrió, pero no confirmó su carga. Revisá la sesión y la pantalla antes de continuar.');
+ status.textContent=p.kind==='accounts'?'Cuenta de tesorería abierta. Tocá Abrir cuentas escriturales.':p.kind==='pending'?'Lista de expedientes abierta. Elegí el expediente o exportá la lista completa.':p.name+' abierto. Revisá las fechas del panel y tocá '+p.prepare+'.';
+}
+function setField(d,id,value){
+ const e=d.getElementById(id);if(!e||e.disabled||e.readOnly)throw Error('No está disponible el campo '+id+'.');
+ e.value=value;e.dispatchEvent(new d.defaultView.Event('input',{bubbles:true}));e.dispatchEvent(new d.defaultView.Event('change',{bubbles:true}));
+ if(e.value!==value)throw Error('SICOIN no conservó el valor de '+id+'.');return e;
+}
+function selectText(d,id,text){
+ const e=d.getElementById(id),option=e&&[...e.options].find(o=>normal(o.text)===normal(text));
+ if(!option)throw Error('No encontré '+text+' en '+id+'.');return setField(d,id,option.value);
+}
+function excelControl(d){return d.querySelector('#Excel,#rdbEXCEL,input[name="opExport"][value="opExcel"]')}
+function requireExcel(d){const e=excelControl(d);if(!e||e.disabled)throw Error('Este formulario no ofrece Excel.');if(!e.checked)e.click();if(!e.checked)throw Error('No se pudo seleccionar Excel.');}
+function toolbar(d,title){
+ const hits=[...d.querySelectorAll('td[title]')].filter(e=>normal(e.title)===normal(title)).map(e=>e.querySelector('a')).filter(Boolean);
+ if(hits.length!==1)throw Error('No encontré una acción única de '+title+'.');return hits[0];
+}
+async function openAccounts(){
+ verify();try{return profileDocument(profiles[7])}catch{}
+ const d=docs().find(d=>documentID(d)==='00814267'&&/frmmantenimiento.aspx$/i.test(d.location.pathname));
+ if(!d)throw Error('Tocá Abrir CODEDE primero.');
+ const radios=[...d.querySelectorAll('#DataGrid1 input[type=radio]')];
+ if(!radios.some(e=>e.checked)){if(radios.length!==1)throw Error('Seleccioná la cuenta de tesorería que querés consultar.');radios[0].click()}
+ toolbar(d,'Escriturales').click();
+ return until(()=>{try{return profileDocument(profiles[7])}catch{return null}},'Esperá que carguen las cuentas escriturales.');
+}
+function dynamicRows(){
+ const d=docs().find(d=>documentID(d)==='00818215');
+ const table=d?.getElementById('DataGrid1');
+ if(!table)throw Error('No cargó la lista de filtros de ingresos.');
+ return [...table.rows].filter(r=>r.querySelector('input[type=radio]')||r.cells.length>=7&&r.rowIndex>0);
+}
+function dynamicMatches(r){
+ const expected=[['fecha inicial','>=',toDMY(r.from),'y'],['fecha final','<=',toDMY(r.to),'y'],['clase','<=','15','']];
+ const rows=dynamicRows();
+ return rows.length===3&&rows.every((row,i)=>{
+  const cells=[...row.cells].map(c=>normal(c.innerText));const e=expected[i];
+  return cells.length>=7&&cells[2].startsWith(e[0])&&cells[3]===e[1]&&cells[4]===e[2]&&(cells[6]===e[3]||(e[3]==='y'&&cells[6]==='and'));
+ });
+}
+async function prepareDynamic(p,r){
+ let d=profileDocument(p);const existing=dynamicRows();
+ if(existing.length&&!dynamicMatches(r))throw Error('Ingresos ya tiene filtros diferentes. Revisá la lista de filtros de SICOIN y quitá los anteriores antes de preparar. No se duplicó ningún filtro.');
+ const stages=[['Fecha Inicial','>=',toDMY(r.from),'Y','txtFecha'],['Fecha Final','<=',toDMY(r.to),'Y','txtFecha'],['CLASE (00)','<=','15','','txtDescriptiva']];
+ for(let i=existing.length?stages.length:0;i<stages.length;i++){
+  d=profileDocument(p);const [field,op,value,logical,target]=stages[i];
+  selectText(d,'FILTRO_L',field);selectText(d,'OpRelacional',op);setField(d,target,value);selectText(d,'OpLogico',logical);
+  setField(d,'AbreParentesis','');setField(d,'CierraParentesis','');
+  const save=d.getElementById('btnGrabar');if(!save||save.type!=='button')throw Error('No encontré Grabar filtro.');
+  save.click();await until(()=>{try{return dynamicRows().length===i+1}catch{return false}},'No se confirmó el filtro '+field+'. No se repetirá automáticamente.');
+ }
+ d=profileDocument(p);for(const [id,label] of [['CORTE_L','CLASE'],['GRUPO1_L','SECCION'],['GRUPO2_L','GRUPO'],['GRUPO3_L','GRUPO1']])selectText(d,id,label);
+ requireExcel(d);
+}
+async function prepareSelected(){
+ verify();const p=currentProfile();
+ if(p.kind==='accounts'){await openAccounts();status.textContent='Cuentas escriturales abiertas. Exportar recorre todas sus páginas y conserva saldos cero y negativos.';return}
+ if(p.kind==='pending'){const d=profileDocument(p);status.textContent='Elegí una fila con estado SOLICITADO o PENDIENTE. Exportar lista recorre todas las páginas; Imprimir abre únicamente el expediente seleccionado.';d.getElementById('DataGrid1')?.scrollIntoView({block:'start'});return}
+ const r=range();if(!confirm('¿Preparar '+p.name+' del '+toDMY(r.from)+' al '+toDMY(r.to)+' en Excel? No se imprimirá todavía.'))return;
+ if(p.kind==='dynamic')await prepareDynamic(p,r);
+ else{
+  let d=profileDocument(p);const yearID=p.kind==='expenses'?'EJERCICIO_L':'P_EJERCICIO';
+  const year=d.getElementById(yearID);
+  if(year&&year.selectedOptions[0]?.text.trim()!==r.year){selectText(d,yearID,r.year);await wait(1200);d=profileDocument(p);if(d.getElementById(yearID)?.selectedOptions[0]?.text.trim()!==r.year)throw Error('Revisá el ejercicio y volvé a preparar.');}
+  setField(d,p.kind==='expenses'?'FECHA_INICIO':'P_FECHA_INICIO',toDMY(r.from));
+  setField(d,p.kind==='expenses'?'FECHA_FIN':'P_FECHA_FIN',toDMY(r.to));
+  if(p.kind==='expenses')for(const id of ['PROGRAMA','ACTIVIDAD','OBRA','GRUPO']){const e=d.getElementById(id);if(e&&!/^tod[oa]s\b/.test(normal(e.selectedOptions[0]?.text)))throw Error('Seleccioná Todos en '+id+' para preparar el reporte completo.');}
+  if(d.getElementById('P_UNIDAD'))selectText(d,'P_UNIDAD','Quetzales');
+  const online=d.querySelector('input[name="opGen"][value="opOnLine"]');if(online&&!online.checked)online.click();
+  requireExcel(d);
+ }
+ status.textContent=p.name+' preparado. Revisá fechas y filtros en SICOIN; luego tocá '+p.download+'.';
+}
+function printKey(p,d){
+ const fields=[...d.querySelectorAll('input,select')].filter(e=>e.type!=='hidden'&&e.type!=='password'&&e.type!=='submit'&&e.type!=='image').map(e=>[e.name||e.id,e.type==='radio'?e.checked:e.value]);
+ return 'toto-report-request:'+p.name+':'+JSON.stringify(fields);
+}
+function validateNative(p,d){
+ const x=excelControl(d);if(!x?.checked)throw Error('Seleccioná Excel o tocá Preparar antes de generar.');
+ if(p.kind!=='dynamic'){
+  const r=range(),a=d.getElementById(p.kind==='expenses'?'FECHA_INICIO':'P_FECHA_INICIO'),b=d.getElementById(p.kind==='expenses'?'FECHA_FIN':'P_FECHA_FIN');
+  if(a?.value!==toDMY(r.from)||b?.value!==toDMY(r.to))throw Error('Las fechas de SICOIN no coinciden con el panel. Tocá Preparar o ajustá las fechas del panel.');
+  const y=d.getElementById(p.kind==='expenses'?'EJERCICIO_L':'P_EJERCICIO');if(y&&y.selectedOptions[0]?.text.trim()!==r.year)throw Error('El ejercicio de SICOIN no coincide.');
+ }else if(!dynamicMatches(range()))throw Error('Los filtros de ingresos no coinciden con las fechas y CLASE ≤ 15. Tocá Preparar y revisá la lista.');
+}
+async function nativeDownload(){
+ verify();const p=currentProfile();
+ if(p.kind==='accounts')return exportGrid(true);
+ if(p.importable)return originalDownload();
+ let d=profileDocument(p),button;
+ if(p.kind==='pending'){
+  const selected=d.querySelector('#DataGrid1 input[type=radio]:checked');
+  if(!selected)throw Error('Seleccioná un expediente de la lista.');
+  const row=normal(selected.closest('tr').innerText);if(!/\b(solicitado|pendiente)\b/.test(row))throw Error('El expediente seleccionado no figura como pendiente o solicitado.');
+  if(!confirm('¿Abrir la impresión de este expediente? Revisá su número y elegí Excel en la siguiente pantalla si SICOIN lo ofrece.'))return;
+  toolbar(d,'Imprimir').click();status.textContent='Se solicitó la impresión del expediente seleccionado. Si SICOIN muestra parámetros, revisalos y tocá Continuar una sola vez.';return;
+ }
+ validateNative(p,d);button=d.getElementById(p.kind==='dynamic'?'Ejecutar':p.kind==='expenses'?'grabar':'sbtContinuar');
+ if(!button||button.disabled||!['image','submit'].includes(button.type))throw Error('No encontré el botón original para generar este reporte.');
+ const key=printKey(p,d),previous=sessionStorage.getItem(key);
+ if(!confirm(previous?'Ya se solicitó este reporte en esta pestaña. Revisá Descargas. ¿Confirmás generar UNA copia nueva?':'¿Generar una vez '+p.name+' en Excel? Permanecerás en SICOIN para recibir la descarga.'))return;
+ sessionStorage.setItem(key,'requested');button.click();
+ status.textContent='SICOIN recibió la solicitud de '+p.name+'. Confirmá Descargar si Safari lo pide. No se abrió la aplicación ni se confirmó una descarga inexistente.';
+}
+function gridData(d){
+ const table=d.getElementById('DataGrid1');if(!table)throw Error('No encontré la tabla.');
+ const rows=[...table.rows],head=rows.find(r=>/\bSel\b/.test(r.innerText));if(!head)throw Error('No pude verificar las columnas de la tabla.');
+ const columns=[...head.cells].map(c=>c.innerText.trim());
+ const data=rows.filter(r=>r!==head&&r.cells.length===columns.length&&!/^total\b/i.test(r.innerText.trim())).map(r=>[...r.cells].map(c=>c.innerText.trim()));
+ const pager=rows.at(-1),nums=[...pager.querySelectorAll('a')].filter(a=>/^\d+$/.test(a.textContent.trim()));
+ const current=[...pager.querySelectorAll('span')].map(s=>s.textContent.trim()).find(t=>/^\d+$/.test(t));
+ const page=Number(current||(!nums.length?'1':''));if(!page)throw Error('No pude identificar la página actual; no se exportó una lista incompleta.');
+ return {table,columns,data,pager,nums,page};
+}
+function csvCell(value){const s=String(value??'');return '"'+((/^[=+@\t\r]/.test(s)||/^-/.test(s)&&!/^-[\d,.]+$/.test(s))?"'"+s:s).replace(/"/g,'""')+'"'}
+async function exportGrid(accounts){
+ verify();const p=accounts?profiles[7]:profiles[2];let d=accounts?await openAccounts():profileDocument(p);
+ if(!confirm('¿Recorrer todas las páginas y descargar '+(accounts?'todas las cuentas escriturales, incluidas las de CODEDE':'la lista de expedientes pendientes')+' en CSV para Excel? No modifica registros.'))return;
+ let g=gridData(d);if(g.page!==1){const first=g.nums.find(a=>a.textContent.trim()==='1');if(!first)throw Error('Volvé a la primera página antes de exportar; no se descargó información parcial.');first.click();await until(()=>{try{return gridData(profileDocument(p)).page===1}catch{return false}},'No cargó la primera página.');}
+ const collected=[],seen=new Set();let columns;
+ for(let n=0;n<500;n++){
+  d=profileDocument(p);g=gridData(d);
+  if(seen.has(g.page))throw Error('La paginación se repitió. No se descargó una lista incompleta.');seen.add(g.page);
+  if(!columns)columns=g.columns;else if(JSON.stringify(columns)!==JSON.stringify(g.columns))throw Error('Cambió la estructura de la tabla durante la lectura.');
+  collected.push(...g.data);status.textContent='Leyendo página '+g.page+' de '+p.name+'…';
+  let next=g.nums.find(a=>Number(a.textContent.trim())===g.page+1);
+  if(!next){const links=[...g.pager.querySelectorAll('a')];const last=links.at(-1);if(last&&/^\.{3}$/.test(last.textContent.trim()))next=last;}
+  if(!next){
+   if(!collected.length)throw Error('La tabla no contiene registros para exportar.');
+   const csv='\uFEFF'+[columns,...collected].map(row=>row.slice(1).map(csvCell).join(',')).join('\r\n');
+   const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=(accounts?'Cuentas_escriturales_CODEDE_y_otras':'Expedientes_pendientes')+'_Totonicapan_'+currentDay()+'.csv';document.documentElement.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+   status.textContent='Se solicitó guardar '+collected.length+' registros de '+seen.size+' páginas en CSV para Excel. '+(accounts?'Incluye todas las fuentes; identificá CODEDE por el nombre completo de la cuenta.':'Conservá el estado de cada expediente al revisarlos.');return;
+  }
+  const old=g.page;next.click();await until(()=>{try{return gridData(profileDocument(p)).page>old}catch{return false}},'La página siguiente no cargó. No se descargó una lista incompleta.');
+ }
+ throw Error('Se alcanzó el límite de páginas. No se descargó información parcial.');
+}
+const originalDownload=downloadButton.onclick;
+async function runAction(fn){
+ if(actionBusy||transferBusy)return;actionBusy=true;
+ const buttons=[nav,excel,downloadButton,generateButton,fileButton,sendFileButton,exportListButton];sel.disabled=true;buttons.forEach(b=>b.disabled=true);
+ try{await fn()}catch(e){status.textContent=e.message}finally{actionBusy=false;sel.disabled=false;buttons.forEach(b=>b.disabled=false);updateActions()}
+}
+nav.onclick=()=>runAction(openSelected);excel.onclick=()=>runAction(prepareSelected);downloadButton.onclick=()=>runAction(nativeDownload);exportListButton.onclick=()=>runAction(()=>exportGrid(false));
+const originalGenerate=generateButton.onclick,originalSend=sendFileButton.onclick;
+generateButton.onclick=()=>{if(!currentProfile().importable)return;sel.disabled=true;Promise.resolve(originalGenerate()).finally(()=>{sel.disabled=false;updateActions()})};
+sendFileButton.onclick=()=>{if(!currentProfile().importable)return;sel.disabled=true;Promise.resolve(originalSend()).finally(()=>{sel.disabled=false;updateActions()})};
+updateActions();status.textContent='Elegí un reporte. Los botones y filtros cambian según tu selección.';
 
+})();
