@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      1.8.0
+// @version      1.9.0
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -33,7 +33,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.8</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.9</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -84,7 +84,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'1.8.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'1.9.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -472,27 +472,53 @@ function dynamicRows(){
  if(!table)throw Error('No cargó la lista de filtros de ingresos.');
  return [...table.rows].filter(r=>r.querySelector('input[type=radio]')||r.cells.length>=7&&r.rowIndex>0);
 }
-function dynamicMatches(r){
- const expected=[['fecha inicial','>=',toDMY(r.from),'y'],['fecha final','<=',toDMY(r.to),'y'],['clase','<=','15','']];
- const rows=dynamicRows();
- return rows.length===3&&rows.every((row,i)=>{
-  const cells=[...row.cells].map(c=>normal(c.innerText));const e=expected[i];
-  return cells.length>=7&&cells[2].startsWith(e[0])&&cells[3]===e[1]&&cells[4]===e[2]&&(cells[6]===e[3]||(e[3]==='y'&&cells[6]==='and'));
+function dynamicExpected(r){return [['fecha inicial','>=',toDMY(r.from),'y'],['fecha final','<=',toDMY(r.to),'y'],['clase (00)','<=','15','']]}
+function dynamicPrefix(r){
+ const rows=dynamicRows(),expected=dynamicExpected(r);
+ if(rows.length>expected.length)return false;
+ return rows.every((row,i)=>{
+  const cells=[...row.cells].map(c=>normal(c.innerText)),e=expected[i];
+  return cells.length>=7&&cells[2]===e[0]&&cells[3]===e[1]&&cells[4]===e[2]&&(cells[6]===e[3]||(e[3]==='y'&&cells[6]==='and'));
  });
 }
+function dynamicMatches(r){return dynamicRows().length===3&&dynamicPrefix(r)}
+const dynamicGroups=[['CORTE_L','CLASE'],['GRUPO1_L','SECCION'],['GRUPO2_L','GRUPO'],['GRUPO3_L','GRUPO1']];
+function dynamicGroupsMatch(d){return dynamicGroups.every(([id,label])=>normal(d.getElementById(id)?.selectedOptions[0]?.text)===normal(label))}
+async function dynamicReady(p,field,target){
+ return until(()=>{
+  try{
+   const d=profileDocument(p),control=d.getElementById('FILTRO_L'),value=d.getElementById(target);
+   if(d.readyState&&d.readyState!=='complete')return false;
+   if(normal(control?.selectedOptions[0]?.text)!==normal(field)||!value||value.disabled||value.readOnly)return false;
+   // A field change may replace the form or reveal a different value input.
+   if(value.getClientRects&&!visible(value))return false;
+   return d;
+  }catch{return false}
+ },'SICOIN no terminó de preparar '+field+'. Volvé a Preparar para continuar desde los filtros confirmados.');
+}
 async function prepareDynamic(p,r){
- let d=profileDocument(p);const existing=dynamicRows();
- if(existing.length&&!dynamicMatches(r))throw Error('Ingresos ya tiene filtros diferentes. Revisá la lista de filtros de SICOIN y quitá los anteriores antes de preparar. No se duplicó ningún filtro.');
+ const existing=dynamicRows();
+ if(!dynamicPrefix(r))throw Error('Ingresos tiene filtros diferentes o duplicados. Reabrí el reporte desde Menú de Opciones para empezar limpio. No se borraron ni duplicaron filtros.');
  const stages=[['Fecha Inicial','>=',toDMY(r.from),'Y','txtFecha'],['Fecha Final','<=',toDMY(r.to),'Y','txtFecha'],['CLASE (00)','<=','15','','txtDescriptiva']];
- for(let i=existing.length?stages.length:0;i<stages.length;i++){
-  d=profileDocument(p);const [field,op,value,logical,target]=stages[i];
-  selectText(d,'FILTRO_L',field);selectText(d,'OpRelacional',op);setField(d,target,value);selectText(d,'OpLogico',logical);
+ for(let i=existing.length;i<stages.length;i++){
+  let d=profileDocument(p);const [field,op,value,logical,target]=stages[i];
+  status.textContent='Preparando filtro '+(i+1)+' de 3: '+field+'…';
+  selectText(d,'FILTRO_L',field);
+  d=await dynamicReady(p,field,target);
+  selectText(d,'OpRelacional',op);setField(d,target,value);selectText(d,'OpLogico',logical);
   setField(d,'AbreParentesis','');setField(d,'CierraParentesis','');
-  const save=d.getElementById('btnGrabar');if(!save||save.type!=='button')throw Error('No encontré Grabar filtro.');
-  save.click();await until(()=>{try{return dynamicRows().length===i+1}catch{return false}},'No se confirmó el filtro '+field+'. No se repetirá automáticamente.');
+  const save=d.getElementById('btnGrabar');if(!save||save.disabled||save.type!=='button')throw Error('No encontré Grabar filtro disponible.');
+  save.click();
+  await until(()=>{try{return dynamicRows().length===i+1&&dynamicPrefix(r)}catch{return false}},'No se confirmó '+field+'. No se repetirá automáticamente. Revisá la tabla y tocá Preparar para continuar.');
+  // The filter grid and editor are separate frames. Reacquire both after saving.
+  await until(()=>{try{const next=profileDocument(p);return (!next.readyState||next.readyState==='complete')&&next.getElementById('btnGrabar')&&!next.getElementById('btnGrabar').disabled}catch{return false}},'La tabla confirmó el filtro, pero el formulario sigue cargando. Tocá Preparar para continuar.');
  }
- d=profileDocument(p);for(const [id,label] of [['CORTE_L','CLASE'],['GRUPO1_L','SECCION'],['GRUPO2_L','GRUPO'],['GRUPO3_L','GRUPO1']])selectText(d,id,label);
- requireExcel(d);
+ for(const [id,label] of dynamicGroups){
+  selectText(profileDocument(p),id,label);
+  await until(()=>{try{return normal(profileDocument(p).getElementById(id)?.selectedOptions[0]?.text)===normal(label)}catch{return false}},'No se confirmó la agrupación '+label+'.');
+ }
+ const d=profileDocument(p);requireExcel(d);
+ if(!dynamicMatches(r)||!dynamicGroupsMatch(d))throw Error('La preparación quedó incompleta. Revisá filtros y agrupaciones; no se generó el reporte.');
 }
 async function prepareSelected(){
  verify();const p=currentProfile();
@@ -523,7 +549,7 @@ function validateNative(p,d){
   const r=range(),a=d.getElementById(p.kind==='expenses'?'FECHA_INICIO':'P_FECHA_INICIO'),b=d.getElementById(p.kind==='expenses'?'FECHA_FIN':'P_FECHA_FIN');
   if(a?.value!==toDMY(r.from)||b?.value!==toDMY(r.to))throw Error('Las fechas de SICOIN no coinciden con el panel. Tocá Preparar o ajustá las fechas del panel.');
   const y=d.getElementById(p.kind==='expenses'?'EJERCICIO_L':'P_EJERCICIO');if(y&&y.selectedOptions[0]?.text.trim()!==r.year)throw Error('El ejercicio de SICOIN no coincide.');
- }else if(!dynamicMatches(range()))throw Error('Los filtros de ingresos no coinciden con las fechas y CLASE ≤ 15. Tocá Preparar y revisá la lista.');
+ }else {if(!dynamicMatches(range()))throw Error('Los filtros de ingresos no coinciden con las fechas y CLASE ≤ 15. Tocá Preparar y revisá la lista.');if(!dynamicGroupsMatch(d))throw Error('Las agrupaciones de ingresos no coinciden: CLASE, SECCION, GRUPO y GRUPO1. Tocá Preparar.');}
 }
 async function nativeDownload(){
  verify();const p=currentProfile();

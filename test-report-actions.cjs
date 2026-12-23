@@ -16,7 +16,7 @@ const profiles=vm.runInContext('profiles',ctx);
 function input(value='',options){return {value,type:options?'select-one':'text',options:options?.map(t=>({text:t,value:t})),get selectedOptions(){return this.options?.filter(o=>o.value===this.value)},dispatchEvent(){},click(){this.checked=true}}}
 function doc(p){
  const pathname='/presentacion/'+(p.form?'reportes/'+p.form:p.kind==='parameters'?'reportes/frmParamReporte.aspx':'general/frmMantenimiento.aspx');
- const fields={};const format={checked:true,click(){this.checked=true}};
+ const fields={};for(const [id,label] of [['CORTE_L','CLASE'],['GRUPO1_L','SECCION'],['GRUPO2_L','GRUPO'],['GRUPO3_L','GRUPO1']])fields[id]=input(label,[label]);const format={checked:true,click(){this.checked=true}};
  for(const [id,value] of Object.entries({FECHA_INICIO:'01/01/2026',FECHA_FIN:'22/12/2026',P_FECHA_INICIO:'01/01/2026',P_FECHA_FIN:'22/12/2026'}))fields[id]=input(value);
  for(const id of ['EJERCICIO_L','P_EJERCICIO'])fields[id]=input('2026',['2026']);
  fields.P_UNIDAD=input('Quetzales',['Quetzales']);
@@ -48,6 +48,31 @@ function filters(rows){return {location:{pathname:'/presentacion/general/frmMant
  ctx.sel.selectedIndex=1;let d=doc(profiles[1]);active=[d,filters(filterRows())];assert.equal(vm.runInContext('dynamicMatches(range())',ctx),true);await vm.runInContext('nativeDownload()',ctx);
  active=[d,filters(filterRows('02/01/2026'))];await assert.rejects(vm.runInContext('nativeDownload()',ctx),/filtros de ingresos/);
  ctx.rangeTo.value='2027-01-01';assert.throws(()=>vm.runInContext('range()',ctx),/fechas válidas/);ctx.rangeTo.value='2026-12-22';
+ // Resume after each independently reloaded filter frame without duplicate saves.
+ const realWait=ctx.wait;let pending=null;ctx.wait=async()=>{if(pending){const fn=pending;pending=null;fn()}};
+ for(const start of [0,1,2,3]){
+  let rows=filterRows().slice(0,start),writes=0;
+  function editor(){
+   const edit=doc(profiles[1]);
+   for(const [id,opts] of Object.entries({FILTRO_L:['','Fecha Inicial','Fecha Final','CLASE (00)'],OpRelacional:['=','>=','<='],OpLogico:['','Y'],AbreParentesis:[''],CierraParentesis:['']}))edit.fields[id]=input(opts[0],opts);
+   edit.fields.txtFecha=input();edit.fields.txtDescriptiva=input();
+   edit.fields.FILTRO_L.dispatchEvent=()=>{
+    const chosen=edit.fields.FILTRO_L.value;edit.readyState='loading';
+    pending=()=>{const replacement=editor();replacement.fields.FILTRO_L.value=chosen;active=[replacement,filters(rows)]};
+   };
+   edit.fields.btnGrabar={type:'button',click(){
+    writes++;const n=rows.length;assert.equal(edit.fields.FILTRO_L.value,['Fecha Inicial','Fecha Final','CLASE (00)'][n]);
+    assert.equal(edit.fields[n===2?'txtDescriptiva':'txtFecha'].value,['01/01/2026','22/12/2026','15'][n]);
+    assert.equal(edit.fields.OpLogico.value,n===2?'':'Y');
+    pending=()=>{rows=filterRows().slice(0,n+1);active=[editor(),filters(rows)]};
+   }};return edit;
+  }
+  active=[editor(),filters(rows)];await vm.runInContext('prepareDynamic(profiles[1],range())',ctx);
+  assert.equal(writes,3-start);assert.equal(rows.length,3);assert.equal(vm.runInContext('dynamicGroupsMatch(profileDocument(profiles[1]))',ctx),true);
+  active[0].fields.CORTE_L.value='';await assert.rejects(vm.runInContext('nativeDownload()',ctx),/agrupaciones/);
+ }
+ ctx.wait=realWait;
+ active=[doc(profiles[1]),filters(filterRows('02/01/2026').slice(0,1))];await assert.rejects(vm.runInContext('prepareDynamic(profiles[1],range())',ctx),/diferentes o duplicados/);
  // Complete paginated account export; zeros and negatives preserved. Formula-like names escaped.
  const head=['Sel','Cuenta Monetaria','Nombre','Saldo Inicial','Suma Creditos','Suma Debitos','Saldo Actual'];
  function row(cells){return{innerText:cells.join('\t'),cells:cells.map(innerText=>({innerText})),querySelectorAll(){return[]}}}
