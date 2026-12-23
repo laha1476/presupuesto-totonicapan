@@ -28,5 +28,15 @@ const binary=XLSX.write(wb,{type:'buffer',bookType:'xlsx'});
  const id=el('History').options[1].value;assert.ok(id);el('History').value=id;await el('Load').onclick();assert.match(el('Message').textContent,/recuperada/);
  // A slow file selected before changing report cannot overwrite the new selection.
  let resolve;Object.defineProperty(el('File'),'files',{configurable:true,value:[{name:'slow.xlsx',size:100,arrayBuffer:()=>new Promise(r=>resolve=r)}]});const reading=el('File').onchange();el('Type').value='Transferencias';el('Type').onchange();resolve(binary);await reading;assert.equal(el('Preview').hidden,true);assert.equal(el('Type').value,'Transferencias');
+ // App-initiated report transfer: origin/source/token/type checks and no manual file selection.
+ let sent=[],child={postMessage:(data,origin)=>sent.push({data,origin})};w.open=()=>child;
+ el('Type').value='Ingresos';el('Type').onchange();el('Date').value=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
+ el('Update').click();assert.equal(sent.length,1);const request=sent[0].data;assert.equal(request.reportType,'Ingresos');assert.equal(sent[0].origin,'https://sicoingl.minfin.gob.gt');
+ w.ArrayBuffer=ArrayBuffer;const bytes=new Uint8Array(binary).buffer;
+ const packet={type:'toto-report-file',token:request.token,reportType:'Ingresos',to:request.to,extension:'xls',bytes};
+ w.dispatchEvent(new w.MessageEvent('message',{origin:'https://wrong.test',source:child,data:packet}));assert.equal(el('Preview').hidden,true);
+ w.dispatchEvent(new w.MessageEvent('message',{origin:'https://sicoingl.minfin.gob.gt',source:child,data:{...packet,token:'0'.repeat(32)}}));assert.equal(el('Preview').hidden,true);
+ w.dispatchEvent(new w.MessageEvent('message',{origin:'https://sicoingl.minfin.gob.gt',source:child,data:packet}));
+ await new Promise(r=>setImmediate(r));assert.equal(el('Preview').hidden,false,el('Message').textContent);assert.match(el('Progress').textContent,/Actualización recibida/);assert.equal(sent.at(-1).data.type,'toto-report-result');assert.equal(sent.at(-1).data.ok,true);
  dom.window.close();console.log('PASS: 8 types; wrong origin/type; limits; original row numbering; all PDF rows/sheets/columns; filtering; upload/paging; save/reload; stale-file race.');
 })().catch(e=>{console.error(e);process.exitCode=1});

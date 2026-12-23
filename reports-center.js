@@ -63,7 +63,7 @@ function buildPDF(Ctor,report,q){
 }
 function mount(){
  const box=document.getElementById('viewReportes');if(!box)return;
- box.innerHTML=`<div class="rp-box"><h2>Centro de reportes SICOIN</h2><p>Cargá el Excel o CSV, revisá todas sus hojas y generá un PDF. Para comprobar cálculos de egresos y cuentas, usá también sus lectores especializados.</p><div class="rp-flex"><label>Reporte<select id="rpType">${TYPES.map(t=>'<option>'+t+'</option>').join('')}</select></label><label>Fecha de consulta<input id="rpDate" type="date"></label><label>Archivo original (.xls, .xlsx o .csv)<input id="rpFile" type="file" accept=".xls,.xlsx,.csv"></label></div><p><button id="rpSpecial" class="btn secondary">Abrir lector especializado</button></p><label><input id="rpConfirm" type="checkbox"> Confirmo que el archivo es de Totonicapán y revisé el tipo de reporte y la fecha de consulta.</label><p id="rpMessage" role="status">Elegí el tipo de reporte y cargá su archivo. No se cambian los cortes de presupuesto.</p><button id="rpSave" class="btn secondary" disabled>Guardar consulta en este dispositivo</button><p class="rp-note">Este archivo se guarda en este navegador. Este centro de reportes aún no sincroniza estos archivos con Neon. Los lectores de egresos y CODEDE conservan sus opciones de guardado existentes.</p></div><div class="rp-box"><h3>Consultas guardadas en este dispositivo</h3><select id="rpHistory" aria-label="Consulta guardada"><option value="">Seleccionar consulta</option></select><button id="rpLoad" class="btn secondary">Abrir consulta</button></div><div id="rpPreview" class="rp-box" hidden><h3 id="rpTitle"></h3><p id="rpChecks"></p><div class="rp-flex"><label>Hoja<select id="rpSheet"></select></label><label>Buscar en todas las columnas<input id="rpSearch" type="search" placeholder="Proyecto, cuenta, expediente…"></label></div><p id="rpCount"></p><button id="rpPdf" class="btn">Generar informe PDF</button><p class="rp-note">El PDF incluye todas las hojas y todas las filas que coinciden con la búsqueda. Los encabezados de columna A, B… y el número de fila permiten cotejarlo con Excel. Los totales del archivo se conservan como texto: no se recalculan ni se certifican.</p><div class="rp-table"><table><thead id="rpHead"></thead><tbody id="rpRows"></tbody></table></div><p><button id="rpPrev" class="btn secondary">Anterior</button> <span id="rpPage"></span> <button id="rpNext" class="btn secondary">Siguiente</button></p></div>`;
+ box.innerHTML=`<div class="rp-box"><h2>Centro de reportes SICOIN</h2><p>Cargá el Excel o CSV, revisá todas sus hojas y generá un PDF. Para comprobar cálculos de egresos y cuentas, usá también sus lectores especializados.</p><div class="rp-flex"><label>Reporte<select id="rpType">${TYPES.map(t=>'<option>'+t+'</option>').join('')}</select></label><label>Fecha de consulta<input id="rpDate" type="date"></label><label>Archivo original (.xls, .xlsx o .csv)<input id="rpFile" type="file" accept=".xls,.xlsx,.csv"></label></div><p><button id="rpUpdate" class="btn">Actualizar desde SICOIN</button></p><p id="rpProgress" role="status">Abre SICOIN para preparar el reporte seleccionado y recibirlo aquí sin elegir un archivo.</p><p><button id="rpSpecial" class="btn secondary">Abrir lector especializado</button></p><label><input id="rpConfirm" type="checkbox"> Confirmo que el archivo es de Totonicapán y revisé el tipo de reporte y la fecha de consulta.</label><p id="rpMessage" role="status">Elegí el tipo de reporte y cargá su archivo. No se cambian los cortes de presupuesto.</p><button id="rpSave" class="btn secondary" disabled>Guardar consulta en este dispositivo</button><p class="rp-note">Este archivo se guarda en este navegador. Este centro de reportes aún no sincroniza estos archivos con Neon. Los lectores de egresos y CODEDE conservan sus opciones de guardado existentes.</p></div><div class="rp-box"><h3>Consultas guardadas en este dispositivo</h3><select id="rpHistory" aria-label="Consulta guardada"><option value="">Seleccionar consulta</option></select><button id="rpLoad" class="btn secondary">Abrir consulta</button></div><div id="rpPreview" class="rp-box" hidden><h3 id="rpTitle"></h3><p id="rpChecks"></p><div class="rp-flex"><label>Hoja<select id="rpSheet"></select></label><label>Buscar en todas las columnas<input id="rpSearch" type="search" placeholder="Proyecto, cuenta, expediente…"></label></div><p id="rpCount"></p><button id="rpPdf" class="btn">Generar informe PDF</button><p class="rp-note">El PDF incluye todas las hojas y todas las filas que coinciden con la búsqueda. Los encabezados de columna A, B… y el número de fila permiten cotejarlo con Excel. Los totales del archivo se conservan como texto: no se recalculan ni se certifican.</p><div class="rp-table"><table><thead id="rpHead"></thead><tbody id="rpRows"></tbody></table></div><p><button id="rpPrev" class="btn secondary">Anterior</button> <span id="rpPage"></span> <button id="rpNext" class="btn secondary">Siguiente</button></p></div>`;
  const $=id=>document.getElementById('rp'+id);let report=null,page=0,reading=0,dirty=false;
  const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());$('Date').value=today();
  const message=(s,error=false)=>{$('Message').textContent=s;$('Message').classList.toggle('rp-error',error);};
@@ -83,17 +83,48 @@ function mount(){
  async function db(){return new Promise((resolve,reject)=>{const r=indexedDB.open('toto-report-center',1);r.onupgradeneeded=()=>r.result.createObjectStore('reports',{keyPath:'id'});r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(Error('No se pudo abrir el archivo local de consultas.'));});}
  async function store(mode,action){const d=await db();try{return await new Promise((resolve,reject)=>{const tx=d.transaction('reports',mode),r=action(tx.objectStore('reports'));let result;r.onsuccess=()=>{result=r.result};tx.oncomplete=()=>resolve(result);tx.onerror=tx.onabort=()=>reject(Error('No se completó el guardado local.'));});}finally{d.close();}}
  async function history(){const rows=await store('readonly',s=>s.getAll());$('History').innerHTML='<option value="">Seleccionar consulta</option>'+rows.sort((a,b)=>b.savedAt.localeCompare(a.savedAt)).map(r=>'<option value="'+esc(r.id)+'">'+esc(r.type+' · '+r.date+' · '+r.name)+'</option>').join('');}
- $('File').onchange=async()=>{const file=$('File').files[0];if(!file)return;const token=++reading;const type=$('Type').value;dirty=true;$('Save').disabled=true;message('Leyendo el archivo…');
+ async function loadFile(file){if(!file)return;const token=++reading;const type=$('Type').value;dirty=true;$('Save').disabled=true;message('Leyendo el archivo…');
   try{
    if(!/\.(xls|xlsx|csv)$/i.test(file.name)||!file.size||file.size>12000000)throw Error('Elegí Excel o CSV de hasta 12 MB.');
    if(!window.XLSX)throw Error('No se cargó el lector Excel. Recargá con conexión.');
    const data=await file.arrayBuffer();if(token!==reading)return;
    let wb;if(/\.csv$/i.test(file.name))wb=XLSX.read(new TextDecoder('utf-8',{fatal:true}).decode(data),{type:'string',raw:true});else wb=XLSX.read(data,{type:'array',cellFormula:false,cellHTML:false,cellText:true,sheetRows:20002});
    const sheets=normalizeSheets(wb.SheetNames.map(name=>{const ws=wb.Sheets[name];const ref=XLSX.utils.decode_range(ws['!fullref']||ws['!ref']||'A1');if(ref.e.r>=20000||ref.e.c>=100)throw Error('La hoja supera 20,000 filas o 100 columnas.');return {name,rows:XLSX.utils.sheet_to_json(ws,{header:1,range:0,raw:false,defval:'',blankrows:true})};}));
-   const check=inspect(sheets,type);display({type,name:file.name,date:$('Date').value,confirmed:false,sheets,check});message('Archivo leído. Revisá encabezados, fechas y filas antes de confirmar.');
+   const check=inspect(sheets,type);display({type,name:file.name,date:$('Date').value,confirmed:false,sheets,check});message('Archivo leído. Revisá encabezados, fechas y filas antes de confirmar.');return true;
   }catch(e){if(token===reading){report=null;dirty=false;render();message(e.message+' No se cargó ni se guardó el archivo.',true);}}
+ }
+ $('File').onchange=()=>{disconnect();return loadFile($('File').files[0]);};
+ let connection=null;
+ function disconnect(){if(connection){clearInterval(connection.timer);clearTimeout(connection.timeout);window.removeEventListener('message',connection.listener);connection=null;}$('Update').disabled=false;}
+ $('Update').onclick=()=>{
+  disconnect();
+  const type=$('Type').value,to=$('Date').value;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(to)||!Number.isFinite(Date.parse(to))||new Date(to).toISOString().slice(0,10)!==to||to>today()||to.slice(0,4)!==today().slice(0,4)){message('Elegí una fecha válida del ejercicio actual.',true);return;}
+  const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+  const child=window.open('https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx','toto-sicoin-reports');
+  if(!child){message('Safari no abrió SICOIN. Permití la ventana y volvé a tocar Actualizar.',true);return;}
+  const request={type:'toto-report-request',token,reportType:type,from:to.slice(0,4)+'-01-01',to};
+  const post=()=>child.postMessage(request,'https://sicoingl.minfin.gob.gt');
+  let received=false;
+  const listener=async event=>{
+   if(event.origin!=='https://sicoingl.minfin.gob.gt'||event.source!==child||event.data?.token!==token)return;
+   const data=event.data;
+   if(data.type==='toto-report-ready'){if(connection)clearInterval(connection.timer);$('Progress').textContent='Conectado con SICOIN. En el panel azul tocá Actualizar '+type+' y enviar. Mantené SICOIN visible mientras termina.';return;}
+   if(data.type==='toto-report-stage'){$('Progress').textContent=String(data.message||'').slice(0,600);return;}
+   if(data.type!=='toto-report-file'||received)return;
+   if(data.reportType!==type||data.to!==to||!(data.bytes instanceof ArrayBuffer)||!data.bytes.byteLength||data.bytes.byteLength>12000000||!['xls','csv'].includes(data.extension)){message('El reporte recibido no coincide o excede el tamaño permitido.',true);return;}
+   received=true;reading++;$('Type').value=type;$('Date').value=to;
+   const loaded=await loadFile({name:type.replace(/\s/g,'_')+'_'+to+'.'+data.extension,size:data.bytes.byteLength,arrayBuffer:async()=>data.bytes});
+   const ok=loaded===true&&!!report&&!dirty;
+   child.postMessage({type:'toto-report-result',token,ok,message:ok?'Reporte recibido y abierto en la aplicación. Revisalo antes de guardar o generar PDF.':$('Message').textContent},'https://sicoingl.minfin.gob.gt');
+   $('Progress').textContent=ok?'Actualización recibida. La información está visible abajo; podés generar el PDF. Aún no se guardó en Neon.':'No se pudo cargar el reporte recibido.';
+   disconnect();
+  };
+  window.addEventListener('message',listener);
+  connection={listener,timer:setInterval(post,1500),timeout:setTimeout(()=>{disconnect();$('Progress').textContent='No se completó la recepción. Revisá SICOIN y activá el script 2.0; no vuelvas a generar si ya está procesando.';},600000)};
+  $('Update').disabled=true;$('Progress').textContent='Esperando conexión con SICOIN. Iniciá sesión si hace falta y activá el script 2.0 en esa pestaña.';post();
  };
- $('Type').onchange=()=>{reading++;report=null;$('File').value='';$('Confirm').checked=false;dirty=false;render();message('Seleccioná el archivo de '+$('Type').value+'.');};
+ $('Type').onchange=()=>{disconnect();reading++;report=null;$('File').value='';$('Confirm').checked=false;dirty=false;render();message('Seleccioná el archivo de '+$('Type').value+'.');};
  $('Confirm').onchange=()=>{meta();render();};$('Date').onchange=()=>{meta();render();};
  $('Sheet').onchange=$('Search').oninput=()=>{page=0;render();};$('Prev').onclick=()=>{page--;render();};$('Next').onclick=()=>{page++;render();};
  $('Special').onclick=()=>document.querySelector('.view-tab[data-view="'+($('Type').value==='CODEDE'?'cuentas':'carga')+'"]').click();

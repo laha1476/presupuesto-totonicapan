@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      1.9.0
+// @version      2.0.0
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -33,7 +33,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.9</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.0</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -84,7 +84,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'1.9.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'2.0.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -520,11 +520,11 @@ async function prepareDynamic(p,r){
  const d=profileDocument(p);requireExcel(d);
  if(!dynamicMatches(r)||!dynamicGroupsMatch(d))throw Error('La preparación quedó incompleta. Revisá filtros y agrupaciones; no se generó el reporte.');
 }
-async function prepareSelected(){
+async function prepareSelected(confirmed=false){
  verify();const p=currentProfile();
  if(p.kind==='accounts'){await openAccounts();status.textContent='Cuentas escriturales abiertas. Exportar recorre todas sus páginas y conserva saldos cero y negativos.';return}
  if(p.kind==='pending'){const d=profileDocument(p);status.textContent='Elegí una fila con estado SOLICITADO o PENDIENTE. Exportar lista recorre todas las páginas; Imprimir abre únicamente el expediente seleccionado.';d.getElementById('DataGrid1')?.scrollIntoView({block:'start'});return}
- const r=range();if(!confirm('¿Preparar '+p.name+' del '+toDMY(r.from)+' al '+toDMY(r.to)+' en Excel? No se imprimirá todavía.'))return;
+ const r=range();if(!confirmed&&!confirm('¿Preparar '+p.name+' del '+toDMY(r.from)+' al '+toDMY(r.to)+' en Excel? No se imprimirá todavía.'))return;
  if(p.kind==='dynamic')await prepareDynamic(p,r);
  else{
   let d=profileDocument(p);const yearID=p.kind==='expenses'?'EJERCICIO_L':'P_EJERCICIO';
@@ -597,7 +597,7 @@ async function exportGrid(accounts,send){
   if(!next){
    if(!collected.length)throw Error('La tabla no contiene registros para exportar.');
    const csv='\uFEFF'+[columns,...collected].map(row=>row.slice(1).map(csvCell).join(',')).join('\r\n');
-   if(send)return {date:reportDate,name:'Cuentas_escriturales_Totonicapan_'+reportDate+'.csv',text:csv,count:collected.length};
+   if(send)return {date:reportDate,name:(accounts?'Cuentas_escriturales':'Expedientes_pendientes')+'_Totonicapan_'+reportDate+'.csv',text:csv,count:collected.length};
    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=(accounts?'Cuentas_escriturales_CODEDE_y_otras':'Expedientes_pendientes')+'_Totonicapan_'+currentDay()+'.csv';document.documentElement.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
    status.textContent='Se solicitó guardar '+collected.length+' registros de '+seen.size+' páginas en CSV para Excel. '+(accounts?'Incluye todas las fuentes; identificá CODEDE por el nombre completo de la cuenta.':'Conservá el estado de cada expediente al revisarlos.');return;
   }
@@ -624,10 +624,79 @@ async function sendAccounts(){
  }catch(error){conn.post('accounts-stage',{message:error.message});throw error;}
  finally{conn.close();}
 }
+// A request from the application's own window selects the report; generation still
+// starts with an explicit tap in SICOIN, where the authenticated session lives.
+let appRequest=null;
+const updateReportButton=document.createElement('button');status.before(updateReportButton);updateReportButton.hidden=true;
+const replyReport=(type,extra={})=>{if(appRequest)appRequest.source.postMessage({type,token:appRequest.token,...extra},appOrigin)};
+window.addEventListener('message',event=>{
+ const data=event.data;
+ if(event.origin!==appOrigin||event.source!==window.opener||data?.type!=='toto-report-request'||!/^[a-f0-9]{32}$/.test(data.token||''))return;
+ if(actionBusy||transferBusy)return;
+ const index=profiles.findIndex(p=>p.name===data.reportType);if(index<0)return;
+ if(appRequest?.token===data.token){replyReport('toto-report-ready');return;}
+ const previous=[rangeFrom.value,rangeTo.value];rangeFrom.value=data.from;rangeTo.value=data.to;
+ try{range()}catch{[rangeFrom.value,rangeTo.value]=previous;return;}
+ appRequest={source:event.source,token:data.token,reportType:data.reportType,from:data.from,to:data.to};
+ sel.selectedIndex=index;updateActions();updateReportButton.hidden=false;updateReportButton.textContent='Actualizar '+data.reportType+' y enviar';
+ status.textContent='Solicitud de la aplicación: '+data.reportType+'. Tocá Actualizar para preparar, generar y trasladar el reporte sin guardarlo en Descargas.';
+ replyReport('toto-report-ready');
+});
+async function requestSelectedXls(p,d){
+ if(p.importable)return requestXls(transferDates());
+ validateNative(p,d);
+ const button=d.getElementById(p.kind==='dynamic'?'Ejecutar':p.kind==='expenses'?'grabar':'sbtContinuar'),form=button?.form;
+ if(!form||!['image','submit'].includes(button.type)||button.disabled||form.method.toLowerCase()!=='post'||form.enctype!=='application/x-www-form-urlencoded')throw Error('Este reporte requiere completar su impresión original en SICOIN. No se generó ni se trasladó un archivo.');
+ // Never guess the effects of a script-controlled submit or send to another route.
+ if(button.getAttribute('onclick')||form.getAttribute('onsubmit'))throw Error('Este reporte tiene una impresión controlada por SICOIN que aún requiere revisión. Usá Generar Excel; no se envió una solicitud automática.');
+ const action=new URL(form.action,d.baseURI);
+ if(action.origin!==location.origin||action.pathname.toLowerCase()!==d.location.pathname.toLowerCase())throw Error('El destino de este formulario requiere revisión. No se generó el reporte.');
+ const key=printKey(p,d);
+ if(sessionStorage.getItem(key))throw Error('Este reporte ya se solicitó. No se repetirá automáticamente; revisá la descarga o el resultado anterior.');
+ const body=new URLSearchParams();for(const [name,value] of new d.defaultView.FormData(form)){if(typeof value!=='string')throw Error('Formulario no compatible.');body.append(name,value);}
+ if(!button.name)throw Error('La impresión no tiene un nombre verificable.');
+ if(button.type==='image'){body.set(button.name+'.x','1');body.set(button.name+'.y','1');}else body.set(button.name,button.value);
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);sessionStorage.setItem(key,'requested');
+ try{
+  let response=await fetch(action.href,{method:'POST',body,credentials:'same-origin',mode:'same-origin',signal:controller.signal}),bytes=await readLimited(response);
+  if(new Uint8Array(bytes)[0]!==208){const link=reportLink(new TextDecoder().decode(bytes),response.url);response=await fetch(link,{credentials:'same-origin',mode:'same-origin',signal:controller.signal});bytes=await readLimited(response);}
+  return checkXls(bytes);
+ }catch(error){if(error.name==='AbortError')throw Error('SICOIN no respondió a tiempo. La solicitud pudo procesarse; no se repetirá automáticamente.');throw error;}finally{clearTimeout(timer);}
+}
+async function updateRequestedReport(){
+ if(!appRequest)throw Error('Primero tocá Actualizar desde SICOIN en la aplicación.');
+ const p=currentProfile(),request=appRequest;
+ if(p.name!==request.reportType)throw Error('El reporte seleccionado cambió. Volvé a solicitarlo desde la aplicación.');
+ if(rangeFrom.value!==request.from||rangeTo.value!==request.to)throw Error('Las fechas cambiaron. Solicitá el reporte nuevamente desde la aplicación.');
+ if(['accounts','pending'].includes(p.kind)&&request.to!==currentDay())throw Error('Esta consulta muestra el estado actual. Seleccioná la fecha de hoy en la aplicación.');
+ if(!confirm('¿Preparar y enviar '+p.name+' a tu aplicación? Se generará una vez y no se guardará un archivo en Descargas.'))return;
+ try{
+  verify();replyReport('toto-report-stage',{message:'Abriendo '+p.name+' en SICOIN…'});
+  try{profileDocument(p)}catch{await openSelected()}
+  let bytes,extension;
+  if(['accounts','pending'].includes(p.kind)){
+   const result=await exportGrid(p.kind==='accounts',true);bytes=new TextEncoder().encode(result.text).buffer;extension='csv';
+  }else{
+   await prepareSelected(true);const d=profileDocument(p);validateNative(p,d);
+   replyReport('toto-report-stage',{message:'Preparación verificada. SICOIN está generando '+p.name+'…'});
+   bytes=await requestSelectedXls(p,d);extension='xls';
+  }
+  if(bytes.byteLength>12000000)throw Error('El reporte supera los 12 MB permitidos por el visor.');
+  status.textContent='Enviando '+p.name+' a la aplicación…';
+  const received=new Promise((resolve,reject)=>{
+   const listener=event=>{if(event.origin!==appOrigin||event.source!==request.source||event.data?.token!==request.token||event.data.type!=='toto-report-result')return;clearTimeout(timer);window.removeEventListener('message',listener);resolve(event.data);};
+   const timer=setTimeout(()=>{window.removeEventListener('message',listener);reject(Error('El archivo se envió, pero no se confirmó su recepción. Volvé a la aplicación antes de generar otra vez.'));},60000);
+   window.addEventListener('message',listener);
+  });
+  replyReport('toto-report-file',{bytes,extension,reportType:p.name,to:request.to});
+  const result=await received;status.textContent=result.message;if(!result.ok)throw Error(result.message);
+ }catch(error){replyReport('toto-report-stage',{message:error.message});throw error;}
+}
+updateReportButton.onclick=()=>runAction(updateRequestedReport);
 const originalDownload=downloadButton.onclick;
 async function runAction(fn){
  if(actionBusy||transferBusy)return;actionBusy=true;
- const buttons=[nav,excel,downloadButton,generateButton,fileButton,sendFileButton,exportListButton,saveAccountsButton];sel.disabled=true;buttons.forEach(b=>b.disabled=true);
+ const buttons=[nav,excel,downloadButton,generateButton,fileButton,sendFileButton,exportListButton,saveAccountsButton,updateReportButton];sel.disabled=true;buttons.forEach(b=>b.disabled=true);
  try{await fn()}catch(e){status.textContent=e.message}finally{actionBusy=false;sel.disabled=false;buttons.forEach(b=>b.disabled=false);updateActions()}
 }
 nav.onclick=()=>runAction(openSelected);excel.onclick=()=>runAction(prepareSelected);downloadButton.onclick=()=>runAction(nativeDownload);exportListButton.onclick=()=>runAction(()=>exportGrid(false));

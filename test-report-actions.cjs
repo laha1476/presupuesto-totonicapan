@@ -2,7 +2,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
 const src=fs.readFileSync(__dirname+'/municipal-safari.user.js','utf8');
 const full=fs.readFileSync(__dirname+'/municipal-safari.user.js','utf8');new Function(full);
 const normal=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
-const functions=src.slice(src.indexOf('function updateActions()'),src.indexOf('sel.onchange='))+src.slice(src.indexOf('function range()'),src.indexOf('const originalDownload='));
+const functions=src.slice(src.indexOf('function updateActions()'),src.indexOf('sel.onchange='))+src.slice(src.indexOf('function range()'),src.indexOf('// A request from the application'));
 let active=[],approved=true,prints=0,legacyDownloads=0,saved=0;
 const button=()=>({disabled:false,hidden:false});
 const ctx=vm.createContext({URL,Blob,Date,Intl,JSON,Number,Set,Error,normal,sel:{selectedIndex:0},status:button(),help:button(),nav:button(),excel:button(),downloadButton:button(),generateButton:button(),fileButton:button(),sendFileButton:button(),exportListButton:button(),rangeBox:button(),reportLibrary:button(),saveAccountsButton:button(),selectedFile:null,
@@ -13,6 +13,8 @@ const ctx=vm.createContext({URL,Blob,Date,Intl,JSON,Number,Set,Error,normal,sel:
 });
 vm.runInContext(src.slice(src.indexOf('const profiles='),src.indexOf('const currentDay='))+functions,ctx);
 const profiles=vm.runInContext('profiles',ctx);
+vm.runInContext(src.slice(src.indexOf('async function requestSelectedXls('),src.indexOf('async function updateRequestedReport(')),ctx);
+
 function input(value='',options){return {value,type:options?'select-one':'text',options:options?.map(t=>({text:t,value:t})),get selectedOptions(){return this.options?.filter(o=>o.value===this.value)},dispatchEvent(){},click(){this.checked=true}}}
 function doc(p){
  const pathname='/presentacion/'+(p.form?'reportes/'+p.form:p.kind==='parameters'?'reportes/frmParamReporte.aspx':'general/frmMantenimiento.aspx');
@@ -73,6 +75,11 @@ function filters(rows){return {location:{pathname:'/presentacion/general/frmMant
  }
  ctx.wait=realWait;
  active=[doc(profiles[1]),filters(filterRows('02/01/2026').slice(0,1))];await assert.rejects(vm.runInContext('prepareDynamic(profiles[1],range())',ctx),/diferentes o duplicados/);
+ // Do not attempt generic POST when the original form relies on an unreviewed handler.
+ ctx.sel.selectedIndex=3;d=doc(profiles[3]);active=[d];
+ d.fields.sbtContinuar.form={method:'post',enctype:'application/x-www-form-urlencoded',getAttribute:()=>null};
+ d.fields.sbtContinuar.getAttribute=()=> 'originalSicoinHandler()';
+ await assert.rejects(vm.runInContext('requestSelectedXls(profiles[3],profileDocument(profiles[3]))',ctx),/controlada por SICOIN/);
  // Complete paginated account export; zeros and negatives preserved. Formula-like names escaped.
  const head=['Sel','Cuenta Monetaria','Nombre','Saldo Inicial','Suma Creditos','Suma Debitos','Saldo Actual'];
  function row(cells){return{innerText:cells.join('\t'),cells:cells.map(innerText=>({innerText})),querySelectorAll(){return[]}}}
