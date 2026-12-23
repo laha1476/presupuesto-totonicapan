@@ -628,6 +628,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     <div class="nav-label">Gestión</div>
     <button class="view-tab" data-view="seguim" data-title="Seguimiento"><span class="ic">☰</span>Seguimiento<span class="nav-pill" id="pillSeg" style="display:none"></span></button>
     <button class="view-tab" data-view="carga" data-title="Cargar información"><span class="ic">⇪</span>Cargar información</button>
+    <button class="view-tab" data-view="cuentas" data-title="Cuentas escriturales y CODEDE"><span class="ic">▥</span>Cuentas y CODEDE</button>
   </nav>
   <div class="side-tools">
     <label for="yearSelect">Ejercicio fiscal</label>
@@ -908,7 +909,44 @@ el('Read').onclick=()=>location.reload();
   </div>
 
   <!-- ============ VISTA: CARGAR INFORMACIÓN ============ -->
+<div class="view-panel" id="viewCuentas">
+<style>
+#viewCuentas{padding-bottom:180px}#viewCuentas *{box-sizing:border-box}#viewCuentas .ce-box{background:var(--paper,#fff);border:1px solid var(--rule,#d9d1bf);border-radius:14px;padding:20px;margin:16px 0}#viewCuentas h2{margin:0 0 12px}#viewCuentas p{line-height:1.5}#viewCuentas input:not([type=checkbox]),#viewCuentas select{font:16px var(--sans,system-ui);padding:11px;border:1px solid #b9c5d2;border-radius:8px;max-width:100%;width:100%;background:white;color:#16233a}#viewCuentas label{display:block;font-size:14px;font-weight:600}#viewCuentas .ce-flex{display:flex;flex-wrap:wrap;gap:12px;align-items:end}#viewCuentas .ce-flex>label{flex:1;min-width:180px}#viewCuentas .ce-check{display:flex;gap:10px;align-items:start;margin:14px 0}#viewCuentas .ce-check input{width:20px;height:20px;flex-shrink:0}#viewCuentas .ce-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}#viewCuentas .ce-cards div{padding:16px;background:#edf4fc;border-radius:12px}#viewCuentas .ce-cards span{display:block;font-size:12px;margin-bottom:8px}#viewCuentas .ce-cards strong{font-size:20px;overflow-wrap:anywhere}#viewCuentas .ce-table{overflow:auto}#viewCuentas table{width:100%;border-collapse:collapse;font-size:14px}#viewCuentas th,#viewCuentas td{text-align:right;padding:12px;border-bottom:1px solid #d5dbe3}#viewCuentas th:first-child,#viewCuentas th:nth-child(2),#viewCuentas td:first-child,#viewCuentas td:nth-child(2){text-align:left}#viewCuentas .ce-name{min-width:260px;white-space:normal}#viewCuentas small{display:block;font-size:12px;color:#4e647a;margin-top:6px}#viewCuentas .ce-error{color:#a62a24}#ceMessage{padding:12px;background:#edf4fc;border-radius:8px}#viewCuentas button:disabled{opacity:.5;cursor:not-allowed}#viewCuentas [hidden]{display:none!important}.accounts-view .topbar-title>p,.accounts-view .top-actions,.accounts-view .side-tools{display:none}
+@media(max-width:800px){#viewCuentas .ce-cards{grid-template-columns:1fr 1fr}#viewCuentas .ce-box{padding:14px}#viewCuentas thead{display:none}#viewCuentas table,#viewCuentas tbody,#viewCuentas tr,#viewCuentas td{display:block;width:100%}#viewCuentas tr{border:1px solid #ccd6e0;border-radius:12px;padding:10px;margin:12px 0;background:#fff}#viewCuentas td{text-align:right!important;padding:9px 4px}#viewCuentas td:before{content:attr(data-label);float:left;color:#52667a;font-size:12px;margin-right:12px}#viewCuentas .ce-name{min-width:0;text-align:left!important;overflow-wrap:anywhere}#viewCuentas .ce-name:before{float:none;display:block;margin-bottom:6px}#viewCuentas .ce-flex>label{min-width:100%}}
+</style>
+<section class="ce-box">
+<h2>Cuentas escriturales y CODEDE</h2>
+<p>Cargá el <b>CSV exportado por el script de SICOIN</b> para consultar saldos y buscar proyectos. Esta información se mantiene separada de los cortes de egresos.</p>
+<label for="ceFile">1. Seleccionar CSV de cuentas escriturales</label><input id="ceFile" type="file" accept=".csv,text/csv">
+<div class="ce-flex" style="margin-top:14px"><label for="ceDate">2. Fecha de consulta en SICOIN<input id="ceDate" type="date"></label></div>
+<label class="ce-check"><input type="checkbox" id="ceOrigin"><span>Confirmo que el archivo corresponde a la Municipalidad de Totonicapán y que la fecha indicada es la de la consulta.</span></label>
+<button id="ceSave" class="btn" disabled>Guardar en este dispositivo</button>
+<p id="ceMessage" role="status" aria-live="polite">Elegí el CSV desde Archivos → Descargas. No necesitás convertirlo a XLS.</p>
+<small>El CSV no incluye la entidad ni una fecha oficial. Se guarda únicamente en este navegador: Safari y el acceso de la pantalla de inicio pueden conservar datos por separado. No se sincroniza con Neon.</small>
+</section>
+<section id="ceResults" hidden>
+<p id="ceSource"></p>
+<div class="ce-box"><h2>Buscar y filtrar cuentas</h2>
+<label for="ceSearch">Nombre del proyecto o número de cuenta<input id="ceSearch" type="search" placeholder="Ej. Juchanep, ACDD, CODEDE…"></label>
+<label class="ce-check"><input id="ceCodede" type="checkbox"><span>Solo coincidencias CODEDE por nombre</span></label>
+<small>La coincidencia busca CODEDE, ACDD y consejos departamentales/de desarrollo. Revisá el nombre completo: otras cuentas de CODEDE podrían no contener estas palabras. ACDD se muestra como Ordinario.</small>
+<div class="ce-flex" style="margin-top:14px">
+<label>Programa mencionado<select id="ceProgram"><option value="">Todos</option><option>Ordinario</option><option>Extraordinario</option><option>Por confirmar</option><option>Sin clasificar</option></select></label>
+<label>Año mencionado<select id="ceYear"><option value="">Todos los años mencionados</option></select></label>
+<label>Saldo<select id="ceBalance"><option value="">Todos</option><option value="positive">Con saldo positivo</option><option value="zero">En cero</option><option value="negative">Negativo</option><option value="difference">Con diferencia de cálculo</option></select></label>
+<label>Ordenar<select id="ceSort"><option value="desc">Mayor saldo primero</option><option value="asc">Menor saldo primero</option><option value="name">Nombre A–Z</option></select></label>
+</div></div>
+<h3 id="ceCount"></h3><p>Totales de las cuentas que coinciden con los filtros:</p>
+<div class="ce-cards"><div><span>Saldo actual neto</span><strong id="ceNet"></strong></div><div><span>Saldos positivos</span><strong id="cePositive"></strong></div><div><span>Saldos negativos</span><strong id="ceNegative"></strong></div><div><span>Cuentas en cero</span><strong id="ceZero"></strong></div></div>
+<p id="ceWarnings"></p><p><small>Saldo actual refleja fondos registrados aún sin pagar. Una cuenta en Q0 no permite distinguir si recibió y pagó los fondos o si aún no los recibió. Los saldos corresponden a la fecha de consulta indicada.</small></p>
+<button id="ceExport" class="btn secondary">Descargar cuentas filtradas (CSV)</button>
+<div class="ce-table"><table aria-label="Cuentas escriturales importadas"><thead><tr><th>Cuenta</th><th>Nombre completo</th><th>Saldo inicial</th><th>Créditos</th><th>Débitos</th><th>Saldo actual</th></tr></thead><tbody id="ceRows"></tbody></table></div>
+<p id="ceEmpty" hidden>No hay cuentas que coincidan con estos filtros.</p>
+<div class="ce-flex"><button class="btn secondary" id="cePrev">Anterior</button><span id="cePage" aria-live="polite"></span><button class="btn secondary" id="ceNext">Siguiente</button></div>
+</section></div>
+
   <div class="view-panel" id="viewCarga">
+  <div class="ce-box" style="padding:16px;margin-bottom:18px;border:1px solid #ccd6e0;border-radius:12px"><b>¿Tenés el CSV de cuentas escriturales?</b><p>Consultalo en su propia vista, separado del XLS de egresos.</p><button class="btn secondary" data-open-accounts>Cargar cuentas y CODEDE</button></div>
   <section class="block">
     <div class="section-head"><span class="roman">I.</span><h2>Registrar corte semanal</h2></div>
     <ol class="steps">
@@ -4121,7 +4159,7 @@ el('Read').onclick=()=>location.reload();
   }
 
   /* ============ Events ============ */
-  var VIEW_PANEL_IDS = { resumen:'viewResumen', obras:'viewObras', explorar:'viewExplorar', comparar:'viewComparar', calidad:'viewCalidad', seguim:'viewSeguim', carga:'viewCarga' };
+  var VIEW_PANEL_IDS = { resumen:'viewResumen', obras:'viewObras', explorar:'viewExplorar', comparar:'viewComparar', calidad:'viewCalidad', seguim:'viewSeguim', carga:'viewCarga', cuentas:'viewCuentas' };
   document.querySelectorAll('.view-tab').forEach(function(tab){
     tab.addEventListener('click', function(){
       document.querySelectorAll('.view-tab').forEach(function(t){t.classList.remove('active');});
@@ -5157,6 +5195,8 @@ $('File').onchange=async()=>{
 };
 })();
 </script>
+<script src="accounts-csv.js?v=1.0.0"></script>
 </body>
 </html>
+
 
