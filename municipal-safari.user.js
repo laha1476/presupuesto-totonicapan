@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      1.6.1
+// @version      1.7.0
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
+// @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
 // @run-at       document-end
 // @grant        none
 // @noframes
@@ -32,7 +33,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.6.1</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.7</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -57,7 +58,7 @@ root.querySelector('details').addEventListener('toggle',placePanel);
 const movePanel=document.createElement('button');movePanel.textContent='Mover panel arriba';
 status.before(movePanel);
 movePanel.onclick=()=>{panelAtTop=!panelAtTop;movePanel.textContent=panelAtTop?'Mover panel abajo':'Mover panel arriba';placePanel()};
-new ResizeObserver(placePanel).observe(root.querySelector('details'));
+if(typeof ResizeObserver==='function')new ResizeObserver(placePanel).observe(root.querySelector('details'));
 placePanel();
 // Structural diagnostics: no field values, cookies, storage or URL parameters.
 function reportStructure(){
@@ -289,9 +290,9 @@ async function requestXls(info){
  }catch(err){if(err.name==='AbortError')throw Error('SICOIN tardó demasiado. La solicitud pudo haberse procesado; no se repetirá automáticamente.');throw err;}
  finally{clearTimeout(timer);}
 }
-function connectApp(){
+function connectApp(fragment='sicoin-import'){
  const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
- const child=window.open(appURL+'#sicoin-import='+token,'_blank');
+ const child=window.open(appURL+'#'+fragment+'='+token,'_blank');
  if(!child)throw Error('Safari no abrió la aplicación. Permití esta ventana y volvé a tocar el botón; todavía no se imprimió.');
  let closed=false,readyResolve,readyReject;
  const waiters=new Map();
@@ -368,6 +369,7 @@ rangeBox.innerHTML='<label style="display:block;margin-top:8px">Desde <input typ
 rangeBox.querySelectorAll('input').forEach(e=>e.style.cssText='font:16px system-ui;max-width:100%;box-sizing:border-box;padding:6px');
 const [rangeFrom,rangeTo]=rangeBox.querySelectorAll('input');
 rangeFrom.value=currentDay().slice(0,4)+'-01-01';rangeTo.value=currentDay();nav.after(rangeBox);
+const saveAccountsButton=document.createElement('button');saveAccountsButton.textContent='Enviar cuentas y guardar en Neon';status.before(saveAccountsButton);
 const exportListButton=document.createElement('button');exportListButton.textContent='Exportar lista de pendientes para Excel (CSV)';status.before(exportListButton);
 const help=document.createElement('p');help.style.fontSize='12px';status.after(help);
 let actionBusy=false;
@@ -378,6 +380,7 @@ function updateActions(){
  generateButton.hidden=fileButton.hidden=!p.importable;
  sendFileButton.hidden=!p.importable||!selectedFile;
  exportListButton.hidden=p.kind!=='pending';
+ saveAccountsButton.hidden=p.kind!=='accounts';
  rangeBox.hidden=['pending','accounts'].includes(p.kind);
  help.textContent=p.importable?'Actualizar aplicación solo carga el consolidado de egresos. Descargar Excel guarda el archivo sin abrir la aplicación.':p.kind==='accounts'?'Exporta todas las cuentas escriturales y todas sus páginas para revisar CODEDE sin omitir otras fuentes. CSV compatible con Excel; no es un XLS oficial.':p.kind==='pending'?'Seleccioná un expediente SOLICITADO o PENDIENTE antes de imprimir. La exportación CSV contiene la lista completa; no aprueba ni modifica expedientes.':'La descarga usa el Excel original de SICOIN. Este reporte se consulta aparte: no reemplaza el corte de egresos de la aplicación.';
  placePanel();
@@ -549,9 +552,10 @@ function gridData(d){
  return {table,columns,data,pager,nums,page};
 }
 function csvCell(value){const s=String(value??'');return '"'+((/^[=+@\t\r]/.test(s)||/^-/.test(s)&&!/^-[\d,.]+$/.test(s))?"'"+s:s).replace(/"/g,'""')+'"'}
-async function exportGrid(accounts){
+async function exportGrid(accounts,send){
  verify();const p=accounts?profiles[7]:profiles[2];let d=accounts?await openAccounts():profileDocument(p);
- if(!confirm('¿Recorrer todas las páginas y descargar '+(accounts?'todas las cuentas escriturales, incluidas las de CODEDE':'la lista de expedientes pendientes')+' en CSV para Excel? No modifica registros.'))return;
+ if(!send&&!confirm('¿Recorrer todas las páginas y descargar '+(accounts?'todas las cuentas escriturales, incluidas las de CODEDE':'la lista de expedientes pendientes')+' en CSV para Excel? No modifica registros.'))return;
+ const reportDate=currentDay();
  let g=gridData(d);if(g.page!==1){const first=g.nums.find(a=>a.textContent.trim()==='1');if(!first)throw Error('Volvé a la primera página antes de exportar; no se descargó información parcial.');first.click();await until(()=>{try{return gridData(profileDocument(p)).page===1}catch{return false}},'No cargó la primera página.');}
  const collected=[],seen=new Set();let columns;
  for(let n=0;n<500;n++){
@@ -564,6 +568,7 @@ async function exportGrid(accounts){
   if(!next){
    if(!collected.length)throw Error('La tabla no contiene registros para exportar.');
    const csv='\uFEFF'+[columns,...collected].map(row=>row.slice(1).map(csvCell).join(',')).join('\r\n');
+   if(send)return {date:reportDate,name:'Cuentas_escriturales_Totonicapan_'+reportDate+'.csv',text:csv,count:collected.length};
    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=(accounts?'Cuentas_escriturales_CODEDE_y_otras':'Expedientes_pendientes')+'_Totonicapan_'+currentDay()+'.csv';document.documentElement.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
    status.textContent='Se solicitó guardar '+collected.length+' registros de '+seen.size+' páginas en CSV para Excel. '+(accounts?'Incluye todas las fuentes; identificá CODEDE por el nombre completo de la cuenta.':'Conservá el estado de cada expediente al revisarlos.');return;
   }
@@ -571,13 +576,33 @@ async function exportGrid(accounts){
  }
  throw Error('Se alcanzó el límite de páginas. No se descargó información parcial.');
 }
+async function sendAccounts(){
+ verify();
+ profileDocument(profiles[7]);
+ if(!confirm('¿Enviar todas las cuentas escriturales de Totonicapán a la aplicación para guardarlas en Neon?'))return;
+ const conn=connectApp('sicoin-accounts');
+ try{
+  status.textContent='Conectando con la aplicación…';
+  await conn.ready;
+  conn.post('accounts-stage',{message:'Volvé a SICOIN y mantené esa pestaña visible mientras se leen todas las páginas.'});
+  const report=await exportGrid(true,true);
+  if(new Blob([report.text]).size>5000000)throw Error('El reporte supera el límite de 5 MB.');
+  const result=conn.expect('accounts-result','',180000);
+  conn.post('accounts-report',{report});
+  status.textContent='Se enviaron '+report.count+' cuentas. Abrí la pestaña de la aplicación para completar el guardado.';
+  const answer=await result;
+  status.textContent=answer.message;
+ }catch(error){conn.post('accounts-stage',{message:error.message});throw error;}
+ finally{conn.close();}
+}
 const originalDownload=downloadButton.onclick;
 async function runAction(fn){
  if(actionBusy||transferBusy)return;actionBusy=true;
- const buttons=[nav,excel,downloadButton,generateButton,fileButton,sendFileButton,exportListButton];sel.disabled=true;buttons.forEach(b=>b.disabled=true);
+ const buttons=[nav,excel,downloadButton,generateButton,fileButton,sendFileButton,exportListButton,saveAccountsButton];sel.disabled=true;buttons.forEach(b=>b.disabled=true);
  try{await fn()}catch(e){status.textContent=e.message}finally{actionBusy=false;sel.disabled=false;buttons.forEach(b=>b.disabled=false);updateActions()}
 }
 nav.onclick=()=>runAction(openSelected);excel.onclick=()=>runAction(prepareSelected);downloadButton.onclick=()=>runAction(nativeDownload);exportListButton.onclick=()=>runAction(()=>exportGrid(false));
+saveAccountsButton.onclick=()=>runAction(sendAccounts);
 const originalGenerate=generateButton.onclick,originalSend=sendFileButton.onclick;
 generateButton.onclick=()=>{if(!currentProfile().importable)return;sel.disabled=true;Promise.resolve(originalGenerate()).finally(()=>{sel.disabled=false;updateActions()})};
 sendFileButton.onclick=()=>{if(!currentProfile().importable)return;sel.disabled=true;Promise.resolve(originalSend()).finally(()=>{sel.disabled=false;updateActions()})};
