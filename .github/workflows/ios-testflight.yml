@@ -1,0 +1,93 @@
+name: Upload signed app to TestFlight
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful signed build run ID
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ios-testflight-upload
+  cancel-in-progress: false
+jobs:
+  upload:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    steps:
+      - name: Verify successful build from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.request
+          run_id = os.environ['BUILD_RUN_ID']
+          assert run_id.isdecimal(), 'Invalid build run ID'
+          repo = os.environ['REPOSITORY']
+          req = urllib.request.Request('https://api.github.com/repos/'+repo+'/actions/runs/'+run_id,
+              headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'})
+          with urllib.request.urlopen(req) as response:
+              run = json.load(response)
+          assert run['conclusion'] == 'success', 'Signed build must finish successfully'
+          assert run['head_branch'] == 'main', 'Only builds from main are accepted'
+          assert run['path'] == '.github/workflows/ios-archive.yml', 'Unexpected build workflow'
+          assert run['repository']['full_name'] == repo, 'Unexpected repository'
+          assert run['event'] == 'workflow_dispatch', 'Unexpected build event'
+          print('Verified successful signed build:', run_id, run['head_sha'])
+          PY
+      - name: Download signed application
+        uses: actions/download-artifact@v4
+        with:
+          name: Presupuesto-Totonicapan-signed
+          path: signed-app
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+      - name: Prepare Apple upload key
+        env:
+          APPLE_CREDENTIAL: ${{ secrets.APP_STORE_CONNECT_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          credential = json.loads(os.environ['APPLE_CREDENTIAL'])
+          key_id = credential['key_id']
+          issuer = credential['issuer_id']
+          assert re.fullmatch(r'[A-Z0-9]{10}', key_id)
+          assert re.fullmatch(r'[a-f0-9-]{36}', issuer)
+          key = credential['private_key']
+          assert key.startswith('-----BEGIN PRIVATE KEY-----')
+          folder = pathlib.Path.home()/'.private_keys'
+          folder.mkdir(mode=0o700, exist_ok=True)
+          target = folder/('AuthKey_'+key_id+'.p8')
+          target.write_text(key)
+          target.chmod(0o600)
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write('APPLE_KEY_ID='+key_id+'\nAPPLE_ISSUER_ID='+issuer+'\nAPPLE_KEY_PATH='+str(target)+'\n')
+          PY
+      - name: Validate and upload to TestFlight
+        shell: bash
+        run: |
+          set -euo pipefail
+          app_file=$(python3 - <<'PY'
+          from pathlib import Path
+          files = list(Path('signed-app').glob('*.ipa'))
+          assert len(files) == 1, 'Expected exactly one signed IPA'
+          print(files[0])
+          PY
+          )
+          xcrun altool --validate-app --file "$app_file" --type ios --apiKey "$APPLE_KEY_ID" --apiIssuer "$APPLE_ISSUER_ID"
+          xcrun altool --upload-app --file "$app_file" --type ios --apiKey "$APPLE_KEY_ID" --apiIssuer "$APPLE_ISSUER_ID"
+      - name: Remove temporary upload key
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${APPLE_KEY_PATH:-}" ]; then rm -f "$APPLE_KEY_PATH"; fi
