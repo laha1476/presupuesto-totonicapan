@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      1.4.0
+// @version      1.5.0
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @run-at       document-end
@@ -32,7 +32,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.4</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.5</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -83,7 +83,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'1.4.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'1.5.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -188,9 +188,44 @@ const appOrigin='https://laha1476.github.io',appURL=appOrigin+'/presupuesto-toto
 const fileButton=document.createElement('button');fileButton.textContent='Elegir XLS ya descargado';
 const fileInput=document.createElement('input');fileInput.type='file';fileInput.accept='.xls';fileInput.hidden=true;
 const sendFileButton=document.createElement('button');sendFileButton.textContent='Llevar XLS a la aplicación';sendFileButton.hidden=true;
-const generateButton=document.createElement('button');generateButton.textContent='Generar XLS y llevar a aplicación';
+const generateButton=document.createElement('button');generateButton.textContent='Generar XLS y actualizar aplicación';
 status.before(generateButton,fileButton,fileInput,sendFileButton);
-let selectedFile=null,transferBusy=false;
+let selectedFile=null,transferBusy=false,cachedXls=null;
+const downloadButton=document.createElement('button');downloadButton.textContent='Descargar Excel al iPhone';
+status.before(downloadButton);
+function requestKey(info){return 'toto-xls-request:'+info.from+':'+info.to;}
+function hasCached(info){return cachedXls&&cachedXls.from===info.from&&cachedXls.to===info.to;}
+function assertCanGenerate(info){
+ if(!hasCached(info)&&sessionStorage.getItem(requestKey(info)))throw Error('Hay un intento anterior sin archivo recuperable en esta pestaña. No se abrió la aplicación ni se volvió a imprimir. Tocá Descargar Excel al iPhone para recuperar el archivo, o Elegir XLS ya descargado si ya lo tenés.');
+}
+function retainXls(bytes,info){
+ checkXls(bytes);cachedXls={bytes,from:info.from,to:info.to};
+ selectedFile=new File([bytes],'Egresos_Totonicapan_'+info.to+'.xls',{type:'application/vnd.ms-excel'});
+ sendFileButton.hidden=false;
+ return bytes;
+}
+downloadButton.onclick=()=>{
+ if(transferBusy)return;
+ try{
+  const info=transferDates();
+  if(hasCached(info)){
+   const url=URL.createObjectURL(new Blob([cachedXls.bytes],{type:'application/vnd.ms-excel'}));
+   const a=document.createElement('a');a.href=url;a.download='Egresos_Totonicapan_'+info.to+'.xls';
+   document.documentElement.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+   status.textContent='Se solicitó guardar el XLS recibido. Confirmá Descargar si Safari lo pide y revisá Descargas. No se volvió a generar ni se abrió la aplicación.';return;
+  }
+  const d=info.d,print=d.getElementById('grabar'),form=d.getElementById('form1');
+  if(!form||print?.type!=='image'||print.form!==form||print.disabled)throw Error('No encontré el botón original de impresión. Revisá el formulario.');
+  const action=new URL(form.action,d.baseURI);
+  if(form.method.toLowerCase()!=='post'||action.origin!==location.origin||action.pathname.toLowerCase()!==egresosPath.toLowerCase())throw Error('El formulario no coincide.');
+  const prior=sessionStorage.getItem(requestKey(info));
+  const question=prior?'Ya hubo una solicitud para este período. Si no encontraste el XLS en Descargas, ¿querés solicitar UNA nueva descarga desde SICOIN?':'¿Descargar una vez el Excel del '+info.to.split('-').reverse().join('/')+' al iPhone?';
+  if(!confirm(question))return;
+  sessionStorage.setItem(requestKey(info),'manual-request');
+  status.textContent='Solicitud enviada al botón original de SICOIN. Confirmá Descargar si Safari lo pide. Después elegí ese XLS para llevarlo a la aplicación. Aún no se confirmó la descarga ni se guardó el corte.';
+  print.click();
+ }catch(err){status.textContent=err.message;}
+};
 function transferDates(){
  verify();
  if(sel.selectedIndex!==0)throw Error('Seleccioná Egresos.');
@@ -235,8 +270,9 @@ async function requestXls(info){
  if(!form||form.method.toLowerCase()!=='post'||print?.type!=='image'||print.form!==form)throw Error('El formulario de impresión cambió. No se generó ningún reporte.');
  const action=new URL(form.action,d.baseURI);
  if(action.origin!==location.origin||action.pathname.toLowerCase()!==egresosPath.toLowerCase()||form.enctype!=='application/x-www-form-urlencoded')throw Error('El destino de impresión no coincide.');
- const key='toto-xls-request:'+from+':'+to;
- if(sessionStorage.getItem(key))throw Error('Este período ya se envió a generar en esta pestaña. Usá el XLS descargado; no se repetirá automáticamente.');
+ if(hasCached(info))return cachedXls.bytes;
+ const key=requestKey(info);
+ assertCanGenerate(info);
  const body=new URLSearchParams();
  for(const [k,v] of new d.defaultView.FormData(form)){if(typeof v!=='string')throw Error('El formulario contiene un archivo inesperado.');body.append(k,v);}
  body.set('grabar.x','1');body.set('grabar.y','1');
@@ -246,10 +282,10 @@ async function requestXls(info){
  try{
   let response=await fetch(action.href,{method:'POST',body,credentials:'same-origin',mode:'same-origin',signal:controller.signal});
   let bytes=await readLimited(response);
-  if(new Uint8Array(bytes)[0]===208)return checkXls(bytes);
+  if(new Uint8Array(bytes)[0]===208)return retainXls(bytes,info);
   const link=reportLink(new TextDecoder().decode(bytes),response.url);
   response=await fetch(link,{credentials:'same-origin',mode:'same-origin',signal:controller.signal});
-  bytes=await readLimited(response);return checkXls(bytes);
+  bytes=await readLimited(response);return retainXls(bytes,info);
  }catch(err){if(err.name==='AbortError')throw Error('SICOIN tardó demasiado. La solicitud pudo haberse procesado; no se repetirá automáticamente.');throw err;}
  finally{clearTimeout(timer);}
 }
@@ -283,10 +319,11 @@ async function transfer(generate){
  let conn;
  try{
   const info=generate?transferDates():null;
+  if(generate)assertCanGenerate(info);
   if(!generate&&!selectedFile)throw Error('Elegí primero el XLS descargado.');
   if(generate&&!confirm('¿Generar una sola vez el consolidado del '+info.from.split('-').reverse().join('/')+' al '+info.to.split('-').reverse().join('/')+' y llevarlo a la aplicación? Si el corte ya existe, no se imprimirá.'))return;
   conn=connectApp();transferBusy=true;
-  generateButton.disabled=fileButton.disabled=sendFileButton.disabled=true;
+  generateButton.disabled=fileButton.disabled=sendFileButton.disabled=downloadButton.disabled=true;
   status.textContent='Conectando con la aplicación en la otra pestaña…';
   await conn.ready;
   let bytes;
@@ -299,12 +336,13 @@ async function transfer(generate){
    const fresh=transferDates();if(fresh.from!==info.from||fresh.to!==info.to)throw Error('Las fechas cambiaron. No se imprimió.');
    bytes=await requestXls(fresh);
   }else{bytes=checkXls(await selectedFile.arrayBuffer());}
+  if(!generate)selectedFile=new File([bytes],selectedFile.name,{type:'application/vnd.ms-excel'});
   const result=conn.expect('sicoin-result');conn.post('sicoin-file',generate?{bytes,from:info.from,to:info.to}:{bytes,inferPeriod:true});
   conn.post('sicoin-stage',{stage:'checking'});
   const answer=await result;status.textContent=answer.message;
-  if(answer.ok){selectedFile=null;fileInput.value='';sendFileButton.hidden=true;}
+  if(answer.ok){fileInput.value='';sendFileButton.hidden=false;}
  }catch(err){status.textContent=err.message;conn?.post('sicoin-stage',{stage:'stopped'});}
- finally{conn?.close();transferBusy=false;generateButton.disabled=fileButton.disabled=sendFileButton.disabled=false;}
+ finally{conn?.close();transferBusy=false;generateButton.disabled=fileButton.disabled=sendFileButton.disabled=downloadButton.disabled=false;}
 }
 fileButton.onclick=()=>fileInput.click();
 fileInput.onchange=()=>{const f=fileInput.files[0];if(!f)return;if(!/\.xls$/i.test(f.name)||!f.size||f.size>20000000){selectedFile=null;sendFileButton.hidden=true;status.textContent='Elegí el XLS original de hasta 20 MB.';return;}selectedFile=f;sendFileButton.hidden=false;status.textContent='XLS seleccionado. Tocá Llevar XLS a la aplicación. Las fechas se leerán del archivo; no necesitás abrir el reporte ni imprimir otra vez.';};
