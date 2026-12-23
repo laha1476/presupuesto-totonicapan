@@ -4791,9 +4791,9 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
     notice.style.cssText='position:relative;z-index:950;padding:16px;margin:12px;border:2px solid #1b5594;border-radius:12px;background:#edf5ff;color:#123;font:16px/1.5 system-ui';
     document.querySelector('.main').prepend(notice);
     notice.textContent='Conectando con SICOIN en Safari…';
-    let receiving=false, accepted=false, bridgeResult=null, saveStarted=false;
+    let receiving=false, accepted=false, failed=false, bridgeResult=null, saveStarted=false;
     const reply=(type,extra={})=>source.postMessage({type,token,...extra},origin);
-    const fail=message=>{notice.textContent=message;reply('sicoin-result',{ok:false,message});};
+    const fail=message=>{failed=true;notice.textContent=message;reply('sicoin-result',{ok:false,message});};
     const dateOK=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!Number.isNaN(Date.parse(x+'T12:00:00Z'))&&new Date(x+'T12:00:00Z').toISOString().slice(0,10)===x;
     async function exists(end){
       if(!supabaseClient)throw Error('No hay conexión con la base de datos. No se guardó nada.');
@@ -4801,11 +4801,15 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
       if(r.error||!Array.isArray(r.data))throw Error('No se pudo comprobar si el corte ya existe. No se guardó nada.');
       return r.data.length>0;
     }
+    const BAD_FILE='El archivo no es un XLS válido de SICOIN o está incompleto. Descárgalo de nuevo e intenta otra vez. No se guardó nada.';
+    const readable=m=>/undefined|null|cannot|not a function|is not|unexpected|typeerror|rangeerror|reading '|setting '|invalid array|out of range/i.test(String(m))?BAD_FILE:String(m);
     function readTransferredReport(bytes){
       if(typeof XLSX==='undefined')throw Error('No cargó el lector de Excel. Recargá la aplicación y volvé a enviar el archivo.');
-      const wb=XLSX.read(new Uint8Array(bytes),{type:'array',dense:true,cellFormula:false,cellHTML:false,sheets:0});
-      const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''});
-      return parseExcelSicoin(rows);
+      try{
+        const wb=XLSX.read(new Uint8Array(bytes),{type:'array',dense:true,cellFormula:false,cellHTML:false,sheets:0});
+        const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''});
+        return parseExcelSicoin(rows);
+      }catch(err){throw Error(readable(err&&err.message))}
     }
     async function strictCheck(bytes,from,to){
       const response=await fetch('control-egresos.html',{credentials:'same-origin'});
@@ -4822,7 +4826,7 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
           timer=setTimeout(()=>finish(Error('La validación tardó demasiado. No se guardó nada.')),120000);
           worker.onerror=()=>finish(Error('No se pudo validar el XLS.'));
           worker.onmessage=({data:d})=>{
-            if(d.error)return finish(Error(d.error));
+            if(d.error)return finish(Error(readable(d.error)));
             if(d.result)return finish(null,d.result);
             notice.textContent='Validando municipio, período y los 11 importes en tu iPhone…';
           };
@@ -4837,17 +4841,18 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
         reply('sicoin-ready');if(!accepted&&!receiving)notice.textContent='Conectado. Esperando el XLS de SICOIN…';return;
       }
       if(msg.type==='sicoin-stage'){
-        if(accepted)return;
+        if(accepted||failed)return;
         const messages={duplicate:'El corte ya está guardado. No se imprimió ni se reemplazó.',generating:'SICOIN está generando una sola vez el XLS. Mantené abiertas ambas pestañas.',checking:'Recibiendo y verificando el XLS…',stopped:'El traslado se detuvo. Volvé a la pestaña de SICOIN para ver el motivo. No repitas la impresión sin revisar.'};
         if(messages[msg.stage])notice.textContent=messages[msg.stage];return;
       }
       if(msg.type==='sicoin-check'){
+        failed=false;
         if(!dateOK(msg.to))return;
         try{reply('sicoin-checked',{request:msg.request,exists:await exists(msg.to)});}
         catch{reply('sicoin-checked',{request:msg.request,error:'No se pudo comprobar el corte en la base de datos.'});}return;
       }
       if(msg.type!=='sicoin-file'||receiving||accepted)return;
-      receiving=true;
+      receiving=true;failed=false;
       try{
         if(!(msg.bytes instanceof ArrayBuffer)||msg.bytes.byteLength<512||msg.bytes.byteLength>20000000)throw Error('Se requiere un XLS original de hasta 20 MB.');
         const head=new Uint8Array(msg.bytes);
