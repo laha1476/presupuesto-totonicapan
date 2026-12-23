@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      1.6.0
+// @version      1.6.1
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @run-at       document-end
@@ -32,7 +32,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.6</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.6.1</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -404,6 +404,11 @@ function profileDocument(p=currentProfile()){
 async function until(test,message,ms=20000){
  const end=Date.now()+ms;while(Date.now()<end){const value=test();if(value)return value;await wait(200)}throw Error(message);
 }
+const accountsMenuHint='Abrí Menú de Opciones → Tesorería → Administración de cuentas → Cuenta Única del Tesoro. Luego tocá Abrir cuentas escriturales.';
+function accountsOpenError(previousDocuments){
+ const failed=docs().some(d=>!previousDocuments.has(d)&&normal(d.body?.innerText).includes('error no controlado del sistema'));
+ if(failed)throw Error('SICOIN devolvió un error al abrir CODEDE. Tocá Regresar. '+accountsMenuHint);
+}
 async function openSelected(){
  verify();const p=currentProfile(),u=new URL(p.entry,location.origin);
  const menu=docs().find(d=>/\/menu\/frmmenu.aspx$/i.test(d.location.pathname));
@@ -411,9 +416,11 @@ async function openSelected(){
   const href=(a.getAttribute('href')||'').replace(/\\/g,'');
   const m=href.match(/cambiarUrl\(['"]([^'"]+)/i);if(!m)return false;
   const target=new URL(m[1],menu.baseURI);
-  return target.origin===u.origin&&target.pathname.toLowerCase()===u.pathname.toLowerCase()&&target.searchParams.get('ID')===u.searchParams.get('ID');
+  return target.origin===u.origin&&target.pathname.toLowerCase()===u.pathname.toLowerCase()&&documentID({location:target})===u.searchParams.get('ID');
  }):[];
+ if(p.kind==='accounts'&&matches.length===0)throw Error(accountsMenuHint);
  if(matches.length>1)throw Error('SICOIN mostró rutas duplicadas. Abrí el reporte desde su menú.');
+ const previousDocuments=p.kind==='accounts'?new Set(docs()):null;
  status.textContent='Abriendo '+p.name+'…';
  if(matches.length===1)matches[0].click();
  else{
@@ -423,8 +430,9 @@ async function openSelected(){
   target.src=u.href;
  }
  await until(()=>{
+  if(previousDocuments)accountsOpenError(previousDocuments);
   try{if(p.kind==='accounts')return docs().find(d=>documentID(d)==='00814267'&&d.getElementById('DataGrid1'));return profileDocument(p)}catch{return null}
- },'La ruta se abrió, pero no confirmó su carga. Revisá la sesión y la pantalla antes de continuar.');
+ },p.kind==='accounts'?'SICOIN no abrió la tabla de tesorería. '+accountsMenuHint:'La ruta se abrió, pero no confirmó su carga. Revisá la sesión y la pantalla antes de continuar.');
  status.textContent=p.kind==='accounts'?'Cuenta de tesorería abierta. Tocá Abrir cuentas escriturales.':p.kind==='pending'?'Lista de expedientes abierta. Elegí el expediente o exportá la lista completa.':p.name+' abierto. Revisá las fechas del panel y tocá '+p.prepare+'.';
 }
 function setField(d,id,value){
@@ -445,11 +453,12 @@ function toolbar(d,title){
 async function openAccounts(){
  verify();try{return profileDocument(profiles[7])}catch{}
  const d=docs().find(d=>documentID(d)==='00814267'&&/frmmantenimiento.aspx$/i.test(d.location.pathname));
- if(!d)throw Error('Tocá Abrir CODEDE primero.');
+ if(!d)throw Error(accountsMenuHint);
  const radios=[...d.querySelectorAll('#DataGrid1 input[type=radio]')];
  if(!radios.some(e=>e.checked)){if(radios.length!==1)throw Error('Seleccioná la cuenta de tesorería que querés consultar.');radios[0].click()}
+ const previousDocuments=new Set(docs());
  toolbar(d,'Escriturales').click();
- return until(()=>{try{return profileDocument(profiles[7])}catch{return null}},'Esperá que carguen las cuentas escriturales.');
+ return until(()=>{accountsOpenError(previousDocuments);try{return profileDocument(profiles[7])}catch{return null}},'Esperá que carguen las cuentas escriturales.');
 }
 function dynamicRows(){
  const d=docs().find(d=>documentID(d)==='00818215');
