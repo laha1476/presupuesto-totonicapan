@@ -17,6 +17,12 @@ const sheets=api.normalizeSheets([{name:'Hoja1',rows:Array.from({length:65},(_,i
 const report={type:'Ingresos',name:'prueba.xlsx',date:'2026-12-23',confirmed:false,sheets,check:api.inspect(sheets,'Ingresos')};
 const doc=api.buildPDF(jsPDF,report,'');const pdf=doc.output();assert.match(pdf,/r64c8/);assert.match(pdf,/SECOND_SHEET_END/);assert.ok(doc.getNumberOfPages()>2);
 assert.throws(()=>api.buildPDF(jsPDF,report,'nonexistent'),/No hay filas/);
+const periodSample=api.normalizeSheets([{rows:[['Periodo del:','01/01/2026','al:','23/12/2026']]}]);
+assert.throws(()=>api.inspect(periodSample,'Ampliaciones',{from:'2026-01-01',to:'2026-12-22'}),/período/);
+assert.equal(api.inspect(periodSample,'Ampliaciones',{from:'2026-01-01',to:'2026-12-23'}).periods.length,1);
+const sparse=api.normalizeSheets([{name:'Sparse',rows:Array.from({length:65},(_,i)=>Array.from({length:34},(_,j)=>j===0?'code'+i:j===33?'amount'+i:''))}]);
+const compact=api.buildPDF(jsPDF,{...report,sheets:sparse},'');
+assert.match(compact.output(),/AH: amount64/);assert.match(compact.output(),/A: code64/);assert.ok(compact.getNumberOfPages()<8);
 const wb=XLSX.utils.book_new();const ws=XLSX.utils.aoa_to_sheet([[],[],['MUNICIPALIDAD DE TOTONICAPAN'],['Ingresos'],['Nombre','Importe'],...Array.from({length:65},(_,i)=>['Fila '+i,i])]);XLSX.utils.book_append_sheet(wb,ws,'Ingresos');
 const binary=XLSX.write(wb,{type:'buffer',bookType:'xlsx'});
 (async()=>{
@@ -28,6 +34,10 @@ const binary=XLSX.write(wb,{type:'buffer',bookType:'xlsx'});
  el('Next').click();assert.equal(el('Page').textContent,'2 / 3');
  assert.equal(el('Save').disabled,true);el('Confirm').checked=true;el('Confirm').onchange();await el('Save').onclick();assert.match(el('Message').textContent,/guardada/);
  const id=el('History').options[1].value;assert.ok(id);el('History').value=id;await el('Load').onclick();assert.match(el('Message').textContent,/recuperada/);
+ // A PDF renamed to XLS must not be parsed as delimited text.
+ const wrong=new TextEncoder().encode('%PDF-1.7 not Excel').buffer;
+ Object.defineProperty(el('File'),'files',{configurable:true,value:[{name:'wrong.xls',size:wrong.byteLength,arrayBuffer:async()=>wrong}]});await el('File').onchange();
+ assert.equal(el('Preview').hidden,true);assert.match(el('Message').textContent,/no es un libro Excel/);
  // A slow file selected before changing report cannot overwrite the new selection.
  let resolve;Object.defineProperty(el('File'),'files',{configurable:true,value:[{name:'slow.xlsx',size:100,arrayBuffer:()=>new Promise(r=>resolve=r)}]});const reading=el('File').onchange();el('Type').value='Transferencias';el('Type').onchange();resolve(binary);await reading;assert.equal(el('Preview').hidden,true);assert.equal(el('Type').value,'Transferencias');
  // App-initiated report transfer: origin/source/token/type checks and no manual file selection.
