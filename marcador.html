@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Marcador · Consultas SICOIN</title>
+<style>body{font:17px/1.5 system-ui;max-width:560px;margin:0 auto;padding:16px;color:#123b77}textarea{width:100%;height:150px;font:13px monospace;box-sizing:border-box}button{width:100%;font:18px system-ui;padding:12px;margin:8px 0;border:0;border-radius:10px;background:#113e7c;color:#fff}li{margin:8px 0}.n{background:#fff4d6;padding:10px;border-radius:8px;font-size:15px}</style>
+<h2>Marcador para SICOIN GL</h2>
+<p>Con este marcador aparece el panel &laquo;Consultas &middot; Totonicap&aacute;n&raquo; en SICOIN, sin instalar extensiones.</p>
+<ol>
+<li>Toca <b>Copiar c&oacute;digo</b>.</li>
+<li>En Safari, abre cualquier p&aacute;gina, toca Compartir &rarr; <b>A&ntilde;adir marcador</b> (en Favoritos) y ll&aacute;malo <b>SICOIN Consultas</b>.</li>
+<li>Abre Favoritos, mant&eacute;n presionado ese marcador &rarr; <b>Editar</b>. Borra la direcci&oacute;n, <b>pega</b> el c&oacute;digo y guarda.</li>
+<li>Abre <b>SICOIN GL en Safari</b> (no desde el icono de la pantalla de inicio), inicia sesi&oacute;n y, en la p&aacute;gina de inicio con el men&uacute;, abre Favoritos y toca <b>SICOIN Consultas</b>.</li>
+</ol>
+<textarea id="c" readonly>javascript:(function(){if(location.hostname!=='sicoingl.minfin.gob.gt'){alert('Abre primero SICOIN GL e inicia sesión.');return}if(!/frmListaEjercicios/i.test(location.pathname)){alert('Vuelve a la página de inicio de SICOIN (la del menú) y toca el marcador otra vez.');return}if(document.getElementById('totoReportes'))return;var s=document.createElement('script');s.src='https://laha1476.github.io/presupuesto-totonicapan/municipal-safari.user.js?v='+Date.now();s.onerror=function(){alert('No se pudo cargar el script. Revisa tu conexión.')};document.head.appendChild(s)})();</textarea>
+<button id="b">Copiar c&oacute;digo</button><p id="m" role="status"></p>
+<p class="n">El marcador carga el script <code>municipal-safari.user.js</code> de este repositorio cada vez que lo tocas. No lee tu clave ni tus cookies; solo act&uacute;a cuando t&uacute; tocas sus botones.</p>
+<script>
+b.onclick=async()=>{try{await navigator.clipboard.writeText(c.value);m.textContent='Copiado.'}catch(e){c.select();c.setSelectionRange(0,99999);m.textContent=document.execCommand('copy')?'Copiado.':'Mantén presionado el cuadro, elige Seleccionar todo y Copiar.'}};
+</script>
+</html>
