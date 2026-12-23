@@ -939,7 +939,7 @@ el('Read').onclick=()=>location.reload();
 <h3 id="ceCount"></h3><p>Totales de las cuentas que coinciden con los filtros:</p>
 <div class="ce-cards"><div><span>Saldo actual neto</span><strong id="ceNet"></strong></div><div><span>Saldos positivos</span><strong id="cePositive"></strong></div><div><span>Saldos negativos</span><strong id="ceNegative"></strong></div><div><span>Cuentas en cero</span><strong id="ceZero"></strong></div></div>
 <p id="ceWarnings"></p><p><small>Saldo actual refleja fondos registrados aún sin pagar. Una cuenta en Q0 no permite distinguir si recibió y pagó los fondos o si aún no los recibió. Los saldos corresponden a la fecha de consulta indicada.</small></p>
-<button id="ceExport" class="btn secondary">Descargar cuentas filtradas (CSV)</button>
+<div class="ce-flex" style="margin:14px 0"><button id="ceExport" class="btn secondary">Descargar cuentas filtradas (CSV)</button><button id="cePdf" class="btn">Generar informe PDF</button></div>
 <div class="ce-table"><table aria-label="Cuentas escriturales importadas"><thead><tr><th>Cuenta</th><th>Nombre completo</th><th>Saldo inicial</th><th>Créditos</th><th>Débitos</th><th>Saldo actual</th></tr></thead><tbody id="ceRows"></tbody></table></div>
 <p id="ceEmpty" hidden>No hay cuentas que coincidan con estos filtros.</p>
 <div class="ce-flex"><button class="btn secondary" id="cePrev">Anterior</button><span id="cePage" aria-live="polite"></span><button class="btn secondary" id="ceNext">Siguiente</button></div>
@@ -5195,8 +5195,9 @@ $('File').onchange=async()=>{
 };
 })();
 </script>
-<script src="accounts-csv.js?v=1.0.0"></script>
+<script src="accounts-csv.js?v=1.1.0"></script>
 </body>
 </html>
+
 
 

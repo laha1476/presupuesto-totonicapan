@@ -48,6 +48,34 @@ function totals(accounts){return accounts.reduce((t,a)=>{t.balance=add(t.balance
 function filtered(accounts,f){return accounts.filter(a=>(!f.q||normal(a.code+' '+a.name).includes(normal(f.q)))&&(!f.codede||a.candidate)&&(!f.program||a.program===f.program)&&(!f.year||a.year===f.year)&&(!f.balance||f.balance==='positive'&&a.balance>0||f.balance==='zero'&&a.balance===0||f.balance==='negative'&&a.balance<0||f.balance==='difference'&&a.difference!==0)).sort((a,b)=>f.sort==='name'?a.name.localeCompare(b.name,'es'):f.sort==='asc'?a.balance-b.balance:b.balance-a.balance)}
 function csvCell(s){s=String(s);if(/^[=+@\t\r]/.test(s)||/^-/.test(s)&&!/^-[\d,.]+$/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'}
 function csv(accounts){return '\uFEFF'+[['Cuenta Monetaria','Nombre','Saldo Inicial','Suma Creditos','Suma Debitos','Saldo Actual'],...accounts.map(a=>[a.code,a.name,...[a.initial,a.credits,a.debits,a.balance].map(n=>(n/100).toFixed(2))])].map(r=>r.map(csvCell).join(',')).join('\r\n')}
+function buildPDF(Ctor,accounts,f,meta){
+ const list=filtered(accounts,f);if(!list.length)throw Error('No hay cuentas que coincidan con los filtros.');
+ const doc=new Ctor({orientation:'landscape',unit:'mm',format:'a4'});
+ if(typeof doc.autoTable!=='function')throw Error('No se cargó el generador de tablas PDF. Recargá la página e intentá nuevamente.');
+ const t=totals(list),M=14,W=297,H=210;
+ const money=n=>'Q '+(n/100).toLocaleString('es-GT',{minimumFractionDigits:2,maximumFractionDigits:2});
+ const date=String(meta.date||'Sin indicar').split('-').reverse().join('/');
+ const balanceNames={positive:'Positivo',zero:'En cero',negative:'Negativo',difference:'Con diferencia de cálculo'};
+ const sortNames={name:'Nombre A-Z',asc:'Menor saldo primero',desc:'Mayor saldo primero'};
+ doc.setProperties({title:'Informe de cuentas escriturales - Totonicapán',subject:'Consulta de cuentas filtradas desde CSV',creator:'Panel de Ejecución Presupuestaria'});
+ doc.setFillColor(22,51,87);doc.rect(0,0,W,26,'F');doc.setTextColor(255);doc.setFont('helvetica','bold');doc.setFontSize(16);doc.text('CUENTAS ESCRITURALES Y CODEDE',M,12);doc.setFontSize(10);doc.text('Municipalidad de Totonicapán | Clasificación institucional 12100801',M,20);
+ doc.setTextColor(30,40,55);doc.setFont('helvetica','normal');doc.setFontSize(9);
+ let y=33;
+ const line=text=>{const lines=doc.splitTextToSize(text,W-2*M);doc.text(lines,M,y);y+=lines.length*4.2+2};
+ line('Fecha de consulta: '+date+' | Cuentas incluidas: '+list.length+' de '+accounts.length+' | Generado: '+meta.generated);
+ line('Archivo: '+meta.fileName);
+ line('Filtros: búsqueda '+(f.q?'"'+f.q+'"':'sin filtro')+'; CODEDE por nombre: '+(f.codede?'sí':'no')+'; programa: '+(f.program||'todos')+'; año mencionado: '+(f.year||'todos')+'; saldo: '+(balanceNames[f.balance]||'todos')+'. Orden: '+(sortNames[f.sort]||sortNames.desc)+'.');
+ line('Origen y fecha: '+(meta.confirmed?'confirmados por quien carga el archivo.':'pendientes de confirmación por quien carga el archivo.'));
+ doc.autoTable({startY:y,margin:{left:M,right:M,bottom:18},theme:'grid',styles:{font:'helvetica',fontSize:10,cellPadding:3},headStyles:{fillColor:[22,51,87]},head:[['Saldo actual neto','Saldos positivos','Saldos negativos','Cuentas en cero']],body:[[money(t.balance),money(t.positive),money(t.negative),String(t.zero)]]});
+ y=doc.lastAutoTable.finalY+7;
+ doc.setFontSize(8);
+ line(t.differences?t.differences+' cuentas incluidas tienen diferencias entre saldo inicial + créditos - débitos y saldo actual. Revisar el detalle.':'Los saldos de las cuentas incluidas coinciden al centavo con saldo inicial + créditos - débitos.');
+ line('Informe elaborado desde el CSV cargado; no es un reporte oficial de SICOIN ni certifica que la exportación esté completa. CODEDE se identifica por palabras en el nombre, sujeto a revisión. Una cuenta en Q0 no distingue entre fondos recibidos y pagados o aún no recibidos.');
+ doc.autoTable({startY:y+1,margin:{top:18,left:M,right:M,bottom:18},theme:'striped',showHead:'everyPage',rowPageBreak:'avoid',styles:{font:'helvetica',fontSize:8,cellPadding:2.4,overflow:'linebreak',valign:'top',textColor:[30,40,55]},headStyles:{fillColor:[22,51,87],textColor:255,fontStyle:'bold'},alternateRowStyles:{fillColor:[240,245,250]},columnStyles:{0:{cellWidth:39},1:{cellWidth:106},2:{cellWidth:31,halign:'right'},3:{cellWidth:31,halign:'right'},4:{cellWidth:31,halign:'right'},5:{cellWidth:31,halign:'right'}},head:[['Cuenta','Nombre completo','Saldo inicial','Créditos','Débitos','Saldo actual']],body:list.map(a=>[a.code,a.name+(a.difference?'\nDiferencia de cálculo: '+money(a.difference):''),money(a.initial),money(a.credits),money(a.debits),money(a.balance)]),didParseCell:data=>{if(data.section==='body'&&data.column.index===5&&list[data.row.index].balance<0)data.cell.styles.textColor=[170,30,35]}});
+ const pages=doc.getNumberOfPages();for(let p=1;p<=pages;p++){doc.setPage(p);doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(90);if(p>1)doc.text('Cuentas escriturales | Totonicapán | Consulta '+date,M,10);doc.setDrawColor(210);doc.line(M,H-13,W-M,H-13);doc.text('Fuente: CSV de cuentas escriturales cargado por el usuario',M,H-8);doc.text('Página '+p+' de '+pages,W-M,H-8,{align:'right'});}
+ return doc;
+}
+
 function mount(){
  const panel=document.getElementById('viewCuentas');if(!panel)return;
  const $=id=>document.getElementById('ce'+id),key='totonicapan_cuentas_csv_v1';let accounts=[],raw='',fileName='',page=1,reading=0,saved=false;
@@ -59,7 +87,7 @@ function mount(){
  function filters(){return{q:$('Search').value,codede:$('Codede').checked,program:$('Program').value,year:$('Year').value,balance:$('Balance').value,sort:$('Sort').value}}
  function render(){
   const list=filtered(accounts,filters()),t=totals(list),all=totals(accounts),pages=Math.max(1,Math.ceil(list.length/25));page=Math.min(page,pages);
-  $('Results').hidden=!accounts.length;$('Export').disabled=!list.length;$('Save').disabled=!accounts.length||!$('Origin').checked||!$('Date').value;
+  $('Results').hidden=!accounts.length;$('Export').disabled=!list.length;$('Pdf').disabled=!list.length;$('Save').disabled=!accounts.length||!$('Origin').checked||!$('Date').value;
   $('Count').textContent=list.length+' de '+accounts.length+' cuentas';$('Net').textContent=money(t.balance);$('Positive').textContent=money(t.positive);$('Negative').textContent=money(t.negative);$('Zero').textContent=String(t.zero);
   $('Source').textContent=fileName+(accounts.length?' · fecha de consulta: '+($('Date').value||'por indicar')+' · '+(saved?'guardado en este navegador':'vista previa sin guardar'):'');
   $('Warnings').textContent=all.differences?all.differences+' cuentas presentan diferencias entre saldo inicial + créditos − débitos y saldo actual. Se conservan los importes del archivo; revisá esas filas.':'Los saldos calculados por fila coinciden al centavo con los importes del CSV. Esto no verifica la entidad ni la integridad de la exportación original.';
@@ -85,11 +113,13 @@ function mount(){
   catch{message('No hubo espacio o permiso para guardar. Podés seguir viendo la consulta y conservar el CSV en Archivos.',true)}
  };
  $('Export').onclick=()=>{const list=filtered(accounts,filters());if(!list.length)return;const url=URL.createObjectURL(new Blob([csv(list)],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='Cuentas_filtradas_'+$('Date').value+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)};
+ $('Pdf').onclick=()=>{const button=$('Pdf');button.disabled=true;button.textContent='Generando PDF…';try{const Ctor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF;if(!Ctor)throw Error('No se cargó el generador PDF. Revisá tu conexión y recargá la página.');const doc=buildPDF(Ctor,accounts,filters(),{date:$('Date').value,fileName,confirmed:$('Origin').checked,generated:new Date().toLocaleString('es-GT',{timeZone:'America/Guatemala'})});doc.save('Informe_cuentas_Totonicapan_'+$('Date').value+'.pdf');message('Informe PDF generado con todas las cuentas que coinciden con los filtros.');}catch(e){message('No se pudo generar el PDF: '+e.message,true)}finally{button.textContent='Generar informe PDF';render()}};
  document.querySelectorAll('.view-tab').forEach(t=>t.addEventListener('click',()=>document.body.classList.toggle('accounts-view',t.dataset.view==='cuentas')));
  document.querySelectorAll('[data-open-accounts]').forEach(b=>b.onclick=()=>document.querySelector('.view-tab[data-view="cuentas"]').click());
  try{const stored=JSON.parse(localStorage.getItem(key)||'null');if(stored?.version===1&&typeof stored.text==='string'&&typeof stored.name==='string'&&typeof stored.date==='string'){load(stored.text,stored.name,stored.date);saved=true;$('Origin').checked=true;render();message('Se recuperó la última consulta guardada en este navegador.');}}catch{message('No se pudo recuperar la consulta guardada. Volvé a seleccionar el CSV.',true)}
  function deepLink(){if(location.hash==='#cuentas')document.querySelector('.view-tab[data-view="cuentas"]').click()}
  window.addEventListener('hashchange',deepLink);deepLink();
 }
-return {parse,cents,classify,totals,filtered,csv,csvRows,mount};
+return {parse,cents,classify,totals,filtered,csv,csvRows,buildPDF,mount};
 });
+
