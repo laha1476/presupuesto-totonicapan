@@ -1,0 +1,32 @@
+const assert=require('node:assert/strict'), fs=require('node:fs');
+const api=require('./reports-center.js');
+const XLSX=require('xlsx'),{JSDOM}=require('jsdom'),{indexedDB}=require('fake-indexeddb');
+const {jsPDF}=require('jspdf');require('jspdf-autotable');
+const sample=title=>api.normalizeSheets([{name:'Consulta',rows:[['MUNICIPALIDAD DE TOTONICAPÁN'],['CLASIFICACIÓN INSTITUCIONAL: 12100801'],[title],['01/01/2026','23/12/2026'],['Nombre','Monto'],['Proyecto Juchanep','1,234.50'],['TOTAL','1,234.50']]}]);
+for(const [type,title] of [['Egresos','Ejecución de egresos consolidado del ejercicio'],['Ingresos','Reporte dinámico de ingresos'],['Pendientes','Expediente SOLICITADO'],['Ampliaciones','Ampliaciones y disminuciones'],['Transferencias','Transferencias presupuestarias'],['Ingresos del ejercicio','Ejecución de ingresos del ejercicio'],['Egresos del ejercicio','Ejecución de egresos del ejercicio'],['CODEDE','Cuenta Monetaria / Saldo Actual']])assert.equal(api.inspect(sample(title),type).entity,true);
+assert.throws(()=>api.inspect(sample('Transferencias presupuestarias'),'Ingresos'),/parece corresponder/);
+assert.throws(()=>api.inspect(api.normalizeSheets([{rows:[['Municipalidad de Quetzaltenango','12100901']]}]),'Ingresos'),/distinta/);
+assert.throws(()=>api.normalizeSheets([{rows:[Array(101).fill('x')]}]),/100 columnas/);
+assert.throws(()=>api.normalizeSheets([{rows:[['a'.repeat(4001)]]}]),/demasiado texto/);
+assert.equal(api.normalizeSheets([{rows:[[],['valor']]}])[0].rows[0].number,2);
+assert.equal(api.columns(26),'AA');assert.equal(api.filtered(sample('Ingresos')[0],'juchanép').length,1);
+// Real PDF engine: all 65 rows, both sheets and columns beyond the first seven.
+const sheets=api.normalizeSheets([{name:'Hoja1',rows:Array.from({length:65},(_,i)=>Array.from({length:9},(_,j)=>'r'+i+'c'+j))},{name:'Hoja2',rows:[['SECOND_SHEET_END']]}]);
+const report={type:'Ingresos',name:'prueba.xlsx',date:'2026-12-23',confirmed:false,sheets,check:api.inspect(sheets,'Ingresos')};
+const doc=api.buildPDF(jsPDF,report,'');const pdf=doc.output();assert.match(pdf,/r64c8/);assert.match(pdf,/SECOND_SHEET_END/);assert.ok(doc.getNumberOfPages()>2);
+assert.throws(()=>api.buildPDF(jsPDF,report,'nonexistent'),/No hay filas/);
+const wb=XLSX.utils.book_new();const ws=XLSX.utils.aoa_to_sheet([[],[],['MUNICIPALIDAD DE TOTONICAPAN'],['Ingresos'],['Nombre','Importe'],...Array.from({length:65},(_,i)=>['Fila '+i,i])]);XLSX.utils.book_append_sheet(wb,ws,'Ingresos');
+const binary=XLSX.write(wb,{type:'buffer',bookType:'xlsx'});
+(async()=>{
+ const dom=new JSDOM('<button class="view-tab" data-view="reportes"></button><button class="view-tab" data-view="carga"></button><button class="view-tab" data-view="cuentas"></button><div id="viewReportes"></div>',{url:'https://example.test/#reportes?tipo=Ingresos',runScripts:'outside-only'});
+ const w=dom.window;w.XLSX=XLSX;w.TextDecoder=TextDecoder;w.indexedDB=indexedDB;w.eval(fs.readFileSync(require.resolve('./reports-center.js'),'utf8'));w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+ const el=id=>w.document.getElementById('rp'+id);assert.equal(el('Type').value,'Ingresos');
+ Object.defineProperty(el('File'),'files',{configurable:true,value:[{name:'ingresos.xlsx',size:binary.length,arrayBuffer:async()=>binary}]});await el('File').onchange();
+ assert.equal(el('Preview').hidden,false);assert.equal(el('Rows').querySelector('th').textContent,'3');assert.equal(el('Rows').children.length,30);
+ el('Next').click();assert.equal(el('Page').textContent,'2 / 3');
+ assert.equal(el('Save').disabled,true);el('Confirm').checked=true;el('Confirm').onchange();await el('Save').onclick();assert.match(el('Message').textContent,/guardada/);
+ const id=el('History').options[1].value;assert.ok(id);el('History').value=id;await el('Load').onclick();assert.match(el('Message').textContent,/recuperada/);
+ // A slow file selected before changing report cannot overwrite the new selection.
+ let resolve;Object.defineProperty(el('File'),'files',{configurable:true,value:[{name:'slow.xlsx',size:100,arrayBuffer:()=>new Promise(r=>resolve=r)}]});const reading=el('File').onchange();el('Type').value='Transferencias';el('Type').onchange();resolve(binary);await reading;assert.equal(el('Preview').hidden,true);assert.equal(el('Type').value,'Transferencias');
+ dom.window.close();console.log('PASS: 8 types; wrong origin/type; limits; original row numbering; all PDF rows/sheets/columns; filtering; upload/paging; save/reload; stale-file race.');
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      1.7.0
+// @version      1.8.0
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -33,7 +33,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.7</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 1.8</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -84,7 +84,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'1.6.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'1.8.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -371,10 +371,13 @@ const [rangeFrom,rangeTo]=rangeBox.querySelectorAll('input');
 rangeFrom.value=currentDay().slice(0,4)+'-01-01';rangeTo.value=currentDay();nav.after(rangeBox);
 const saveAccountsButton=document.createElement('button');saveAccountsButton.textContent='Enviar cuentas y guardar en Neon';status.before(saveAccountsButton);
 const exportListButton=document.createElement('button');exportListButton.textContent='Exportar lista de pendientes para Excel (CSV)';status.before(exportListButton);
+const reportLibrary=document.createElement('button');status.before(reportLibrary);
+reportLibrary.onclick=()=>{window.open('https://laha1476.github.io/presupuesto-totonicapan/#reportes?tipo='+encodeURIComponent(currentProfile().name),'_blank','noopener');status.textContent='Abrí el Centro de reportes en la aplicación y seleccioná el Excel o CSV de '+currentProfile().name+'. Abrir la aplicación no confirma una carga ni un guardado.';};
 const help=document.createElement('p');help.style.fontSize='12px';status.after(help);
 let actionBusy=false;
 function updateActions(){
  const p=currentProfile();
+ reportLibrary.textContent='Cargar y ver '+p.name+' en la aplicación';
  nav.textContent='Abrir '+p.name;excel.textContent=p.prepare;downloadButton.textContent=p.download;
  generateButton.textContent='Generar consolidado y actualizar aplicación';
  generateButton.hidden=fileButton.hidden=!p.importable;
@@ -382,7 +385,7 @@ function updateActions(){
  exportListButton.hidden=p.kind!=='pending';
  saveAccountsButton.hidden=p.kind!=='accounts';
  rangeBox.hidden=['pending','accounts'].includes(p.kind);
- help.textContent=p.importable?'Actualizar aplicación solo carga el consolidado de egresos. Descargar Excel guarda el archivo sin abrir la aplicación.':p.kind==='accounts'?'Exporta todas las cuentas escriturales y todas sus páginas para revisar CODEDE sin omitir otras fuentes. CSV compatible con Excel; no es un XLS oficial.':p.kind==='pending'?'Seleccioná un expediente SOLICITADO o PENDIENTE antes de imprimir. La exportación CSV contiene la lista completa; no aprueba ni modifica expedientes.':'La descarga usa el Excel original de SICOIN. Este reporte se consulta aparte: no reemplaza el corte de egresos de la aplicación.';
+ help.textContent=p.importable?'Actualizar aplicación solo carga el consolidado de egresos. Descargar Excel guarda el archivo sin abrir la aplicación.':p.kind==='accounts'?'Exporta todas las cuentas escriturales y todas sus páginas para revisar CODEDE sin omitir otras fuentes. CSV compatible con Excel; no es un XLS oficial.':p.kind==='pending'?'Seleccioná un expediente SOLICITADO o PENDIENTE antes de imprimir. La exportación CSV contiene la lista completa; no aprueba ni modifica expedientes.':'La descarga usa el Excel original de SICOIN. Cargá el archivo en el Centro de reportes para revisarlo y generar un PDF.';
  placePanel();
 }
 sel.onchange=()=>{if(actionBusy||transferBusy)return;diagnosticBox.hidden=true;status.textContent='Seleccionado: '+currentProfile().name+'. Tocá Abrir para cargar su formulario.';updateActions()};

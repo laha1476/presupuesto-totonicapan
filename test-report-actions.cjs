@@ -1,0 +1,60 @@
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const src=fs.readFileSync(__dirname+'/municipal-safari.user.js','utf8');
+const full=fs.readFileSync(__dirname+'/municipal-safari.user.js','utf8');new Function(full);
+const normal=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
+const functions=src.slice(src.indexOf('function updateActions()'),src.indexOf('sel.onchange='))+src.slice(src.indexOf('function range()'),src.indexOf('const originalDownload='));
+let active=[],approved=true,prints=0,legacyDownloads=0,saved=0;
+const button=()=>({disabled:false,hidden:false});
+const ctx=vm.createContext({URL,Blob,Date,Intl,JSON,Number,Set,Error,normal,sel:{selectedIndex:0},status:button(),help:button(),nav:button(),excel:button(),downloadButton:button(),generateButton:button(),fileButton:button(),sendFileButton:button(),exportListButton:button(),rangeBox:button(),reportLibrary:button(),saveAccountsButton:button(),selectedFile:null,
+ rangeFrom:{value:'2026-01-01'},rangeTo:{value:'2026-12-22'},placePanel(){},verify(){},wait:()=>Promise.resolve(),confirm:()=>approved,
+ currentDay:()=> '2026-12-22',toDMY:s=>s.split('-').reverse().join('/'),docs:()=>active,location:{origin:'https://sicoingl.minfin.gob.gt'},
+ sessionStorage:{map:new Map(),getItem(k){return this.map.get(k)},setItem(k,v){this.map.set(k,v)}},
+ originalDownload(){legacyDownloads++},setTimeout(){},document:{documentElement:{append(){}},createElement(){return {click(){saved++},remove(){}}}},
+});
+vm.runInContext(src.slice(src.indexOf('const profiles='),src.indexOf('const currentDay='))+functions,ctx);
+const profiles=vm.runInContext('profiles',ctx);
+function input(value='',options){return {value,type:options?'select-one':'text',options:options?.map(t=>({text:t,value:t})),get selectedOptions(){return this.options?.filter(o=>o.value===this.value)},dispatchEvent(){},click(){this.checked=true}}}
+function doc(p){
+ const pathname='/presentacion/'+(p.form?'reportes/'+p.form:p.kind==='parameters'?'reportes/frmParamReporte.aspx':'general/frmMantenimiento.aspx');
+ const fields={};const format={checked:true,click(){this.checked=true}};
+ for(const [id,value] of Object.entries({FECHA_INICIO:'01/01/2026',FECHA_FIN:'22/12/2026',P_FECHA_INICIO:'01/01/2026',P_FECHA_FIN:'22/12/2026'}))fields[id]=input(value);
+ for(const id of ['EJERCICIO_L','P_EJERCICIO'])fields[id]=input('2026',['2026']);
+ fields.P_UNIDAD=input('Quetzales',['Quetzales']);
+ for(const id of ['PROGRAMA','ACTIVIDAD','OBRA','GRUPO'])fields[id]=input('Todos',['Todos']);
+ for(const id of ['grabar','Ejecutar','sbtContinuar'])fields[id]={type:id==='sbtContinuar'?'submit':'image',click(){prints++}};
+ const d={location:{pathname,href:'https://sicoingl.minfin.gob.gt'+pathname+(p.reportID?'?id='+p.reportID:'')},fields,
+ defaultView:{Event:class{}},getElementById:id=>fields[id]||null,querySelector:q=>q.includes('password')?null:q.includes('#Excel')?format:null,
+ querySelectorAll:()=>Object.entries(fields).filter(([k,v])=>v.value).map(([name,x])=>({...x,name})),format};return d;
+}
+function filterRows(from='01/01/2026'){
+ return [['','', 'Fecha Inicial','>=',from,'','Y'],['','','Fecha Final','<=','22/12/2026','','Y'],['','','CLASE (00)','<=','15','','']].map((row,i)=>({cells:row.map(innerText=>({innerText})),rowIndex:i+1,querySelector:()=>true}));
+}
+function filters(rows){return {location:{pathname:'/presentacion/general/frmMantenimiento.aspx',href:'https://sicoingl.minfin.gob.gt/presentacion/general/frmMantenimiento.aspx?ID=00818215'},getElementById:()=>({rows}),querySelector:()=>null}}
+(async()=>{
+ assert.equal(profiles.length,8);
+ for(let i=0;i<8;i++){ctx.sel.selectedIndex=i;vm.runInContext('updateActions()',ctx);assert.equal(ctx.excel.textContent,profiles[i].prepare);assert.equal(ctx.downloadButton.textContent,profiles[i].download);assert.equal(ctx.generateButton.hidden,i!==0);assert.equal(ctx.fileButton.hidden,i!==0);}
+ for(const i of [0,3,4,5,6]){ctx.sel.selectedIndex=i;const d=doc(profiles[i]);active=[d];const before=prints;await vm.runInContext('prepareSelected()',ctx);assert.equal(prints,before);assert.equal(d.fields.P_FECHA_FIN.value,'22/12/2026');await vm.runInContext('nativeDownload()',ctx);assert.equal(i===0?legacyDownloads:prints,i===0?1:before+1);}
+ // Wrong report, date mismatch, unselected Excel, cancelled generation never prints.
+ ctx.sel.selectedIndex=4;active=[doc(profiles[3])];await assert.rejects(vm.runInContext('nativeDownload()',ctx),/Abrí Transferencias/);
+ active=[doc(profiles[4])];active[0].fields.P_FECHA_FIN.value='21/12/2026';await assert.rejects(vm.runInContext('nativeDownload()',ctx),/no coinciden/);
+ active[0].fields.P_FECHA_FIN.value='22/12/2026';active[0].format.checked=false;await assert.rejects(vm.runInContext('nativeDownload()',ctx),/Excel/);
+ active[0].format.checked=true;approved=false;const before=prints;await vm.runInContext('nativeDownload()',ctx);assert.equal(prints,before);approved=true;
+ // Each open uses the exact path + report ID, not duplicate labels or another report's form.
+ for(let i=0;i<8;i++){
+  ctx.sel.selectedIndex=i;const p=profiles[i],dest=doc(p);if(i===7){dest.location.href='https://sicoingl.minfin.gob.gt/presentacion/general/frmMantenimiento.aspx?ID=00814267';dest.fields.DataGrid1={};}
+  const menu={location:{pathname:'/presentacion/menu/frmmenu.aspx'},baseURI:'https://sicoingl.minfin.gob.gt/presentacion/menu/frmmenu.aspx',querySelectorAll:()=>[{getAttribute:()=>`JavaScript:cambiarUrl(\\'${p.entry}\\');`,click(){active=[dest]}}]};active=[menu];await vm.runInContext('openSelected()',ctx);assert.equal(active[0],dest);
+ }
+ // Dynamic income filters must match all three rows and exact dates, never an arbitrary saved set.
+ ctx.sel.selectedIndex=1;let d=doc(profiles[1]);active=[d,filters(filterRows())];assert.equal(vm.runInContext('dynamicMatches(range())',ctx),true);await vm.runInContext('nativeDownload()',ctx);
+ active=[d,filters(filterRows('02/01/2026'))];await assert.rejects(vm.runInContext('nativeDownload()',ctx),/filtros de ingresos/);
+ ctx.rangeTo.value='2027-01-01';assert.throws(()=>vm.runInContext('range()',ctx),/fechas válidas/);ctx.rangeTo.value='2026-12-22';
+ // Complete paginated account export; zeros and negatives preserved. Formula-like names escaped.
+ const head=['Sel','Cuenta Monetaria','Nombre','Saldo Inicial','Suma Creditos','Suma Debitos','Saldo Actual'];
+ function row(cells){return{innerText:cells.join('\t'),cells:cells.map(innerText=>({innerText})),querySelectorAll(){return[]}}}
+ let page=1;d=doc(profiles[7]);d.fields.DataGrid1={};
+ d.getElementById=()=>{const next={textContent:'2',click(){page=2}},pager={cells:[{}],innerText:page===1?'1 2':'1 2',querySelectorAll:q=>q==='span'?[{textContent:String(page)}]:page===1?[next]:[{textContent:'1',click(){page=1}}]};return{rows:[row(head),row(['',String(page),page===1?'CODEDE EXTRAORDINARIO 2026':'=INVALID', '0','0','0',page===1?'0.00':'-1.00']),pager]}};
+ active=[d];ctx.sel.selectedIndex=7;const create=URL.createObjectURL,revoke=URL.revokeObjectURL;let csv='';URL.createObjectURL=blob=>{blob.text().then(t=>csv=t);return'blob:test'};URL.revokeObjectURL=()=>{};
+ await vm.runInContext('exportGrid(true)',ctx);await Promise.resolve();assert.equal(page,2);assert.equal(saved,1);assert.match(csv,/CODEDE EXTRAORDINARIO 2026/);assert.match(csv,/'=INVALID/);assert.match(csv,/-1.00/);assert.match(ctx.status.textContent,/2 registros de 2 páginas/);
+ URL.createObjectURL=create;URL.revokeObjectURL=revoke;
+ console.log('PASS: all 8 button profiles; 8 exact route/ID matches; native Excel controls; preparation never prints; date/format/report guards; income filter verification; cancelled downloads; paginated CSV includes zeros/negatives and escapes formulas.');
+})().catch(e=>{console.error(e);process.exitCode=1});

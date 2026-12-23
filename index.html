@@ -548,6 +548,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 .q-prog i{display:block;height:100%;background:var(--gold,#B8892B);transition:width .2s;}
 @keyframes toastIn{from{opacity:0;transform:translateY(-8px);}to{opacity:1;transform:none;}}
 </style>
+<link rel="stylesheet" href="reports-center.css?v=1.0.0">
 </head>
 <body>
 
@@ -642,6 +643,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     <div class="nav-label">Gestión</div>
     <button class="view-tab" data-view="seguim" data-title="Seguimiento"><span class="ic">☰</span>Seguimiento<span class="nav-pill" id="pillSeg" style="display:none"></span></button>
     <button class="view-tab" data-view="carga" data-title="Cargar información"><span class="ic">⇪</span>Cargar información</button>
+    <button class="view-tab" data-view="reportes" data-title="Centro de reportes SICOIN"><span class="ic">▤</span>Reportes SICOIN</button>
     <button class="view-tab" data-view="cuentas" data-title="Cuentas escriturales y CODEDE"><span class="ic">▥</span>Cuentas y CODEDE</button>
   </nav>
   <div class="side-tools">
@@ -923,6 +925,7 @@ el('Read').onclick=()=>location.reload();
   </div>
 
   <!-- ============ VISTA: CARGAR INFORMACIÓN ============ -->
+<div class="view-panel" id="viewReportes"></div>
 <div class="view-panel" id="viewCuentas">
 <style>
 #viewCuentas{padding-bottom:180px}#viewCuentas *{box-sizing:border-box}#viewCuentas .ce-box{background:var(--paper,#fff);border:1px solid var(--rule,#d9d1bf);border-radius:14px;padding:20px;margin:16px 0}#viewCuentas h2{margin:0 0 12px}#viewCuentas p{line-height:1.5}#viewCuentas input:not([type=checkbox]),#viewCuentas select{font:16px var(--sans,system-ui);padding:11px;border:1px solid #b9c5d2;border-radius:8px;max-width:100%;width:100%;background:white;color:#16233a}#viewCuentas label{display:block;font-size:14px;font-weight:600}#viewCuentas .ce-flex{display:flex;flex-wrap:wrap;gap:12px;align-items:end}#viewCuentas .ce-flex>label{flex:1;min-width:180px}#viewCuentas .ce-check{display:flex;gap:10px;align-items:start;margin:14px 0}#viewCuentas .ce-check input{width:20px;height:20px;flex-shrink:0}#viewCuentas .ce-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}#viewCuentas .ce-cards div{padding:16px;background:#edf4fc;border-radius:12px}#viewCuentas .ce-cards span{display:block;font-size:12px;margin-bottom:8px}#viewCuentas .ce-cards strong{font-size:20px;overflow-wrap:anywhere}#viewCuentas .ce-table{overflow:auto}#viewCuentas table{width:100%;border-collapse:collapse;font-size:14px}#viewCuentas th,#viewCuentas td{text-align:right;padding:12px;border-bottom:1px solid #d5dbe3}#viewCuentas th:first-child,#viewCuentas th:nth-child(2),#viewCuentas td:first-child,#viewCuentas td:nth-child(2){text-align:left}#viewCuentas .ce-name{min-width:260px;white-space:normal}#viewCuentas small{display:block;font-size:12px;color:#4e647a;margin-top:6px}#viewCuentas .ce-error{color:#a62a24}#ceMessage{padding:12px;background:#edf4fc;border-radius:8px}#viewCuentas button:disabled{opacity:.5;cursor:not-allowed}#viewCuentas [hidden]{display:none!important}.accounts-view .topbar-title>p,.accounts-view .top-actions,.accounts-view .side-tools,.accounts-view .foot,.accounts-view #semaforo{display:none}
@@ -4176,7 +4179,7 @@ el('Read').onclick=()=>location.reload();
   }
 
   /* ============ Events ============ */
-  var VIEW_PANEL_IDS = { resumen:'viewResumen', obras:'viewObras', explorar:'viewExplorar', comparar:'viewComparar', calidad:'viewCalidad', seguim:'viewSeguim', carga:'viewCarga', cuentas:'viewCuentas' };
+  var VIEW_PANEL_IDS = { resumen:'viewResumen', obras:'viewObras', explorar:'viewExplorar', comparar:'viewComparar', calidad:'viewCalidad', seguim:'viewSeguim', carga:'viewCarga', cuentas:'viewCuentas', reportes:'viewReportes' };
   document.querySelectorAll('.view-tab').forEach(function(tab){
     tab.addEventListener('click', function(){
       document.querySelectorAll('.view-tab').forEach(function(t){t.classList.remove('active');});
@@ -5213,6 +5216,7 @@ $('File').onchange=async()=>{
 })();
 </script>
 <script src="accounts-neon.js?v=1.2.0"></script>
+<script src="reports-center.js?v=1.0.0"></script>
 </body>
 </html>
 
