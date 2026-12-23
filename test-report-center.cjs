@@ -5,7 +5,9 @@ const {jsPDF}=require('jspdf');require('jspdf-autotable');
 const sample=title=>api.normalizeSheets([{name:'Consulta',rows:[['MUNICIPALIDAD DE TOTONICAPÁN'],['CLASIFICACIÓN INSTITUCIONAL: 12100801'],[title],['01/01/2026','23/12/2026'],['Nombre','Monto'],['Proyecto Juchanep','1,234.50'],['TOTAL','1,234.50']]}]);
 for(const [type,title] of [['Egresos','Ejecución de egresos consolidado del ejercicio'],['Ingresos','Reporte dinámico de ingresos'],['Pendientes','Expediente SOLICITADO'],['Ampliaciones','Ampliaciones y disminuciones'],['Transferencias','Transferencias presupuestarias'],['Ingresos del ejercicio','Ejecución de ingresos del ejercicio'],['Egresos del ejercicio','Ejecución de egresos del ejercicio'],['CODEDE','Cuenta Monetaria / Saldo Actual']])assert.equal(api.inspect(sample(title),type).entity,true);
 assert.throws(()=>api.inspect(sample('Transferencias presupuestarias'),'Ingresos'),/parece corresponder/);
-assert.throws(()=>api.inspect(api.normalizeSheets([{rows:[['Municipalidad de Quetzaltenango','12100901']]}]),'Ingresos'),/distinta/);
+assert.throws(()=>api.inspect(api.normalizeSheets([{rows:[['Municipalidad de Quetzaltenango','12100901']]}]),'Ingresos'),/distinta|otra municipalidad/);
+assert.doesNotThrow(()=>api.inspect(api.normalizeSheets([{rows:[['MUNICIPALIDAD DE TOTONICAPAN'],['Presupuesto',12345678]]}]),'Ingresos'));
+assert.throws(()=>api.inspect(api.normalizeSheets([{rows:[['CLASIFICACIÓN INSTITUCIONAL: 12100901']]}]),'Ingresos'),/distinta/);
 assert.throws(()=>api.normalizeSheets([{rows:[Array(101).fill('x')]}]),/100 columnas/);
 assert.throws(()=>api.normalizeSheets([{rows:[['a'.repeat(4001)]]}]),/demasiado texto/);
 assert.equal(api.normalizeSheets([{rows:[[],['valor']]}])[0].rows[0].number,2);
@@ -38,5 +40,14 @@ const binary=XLSX.write(wb,{type:'buffer',bookType:'xlsx'});
  w.dispatchEvent(new w.MessageEvent('message',{origin:'https://sicoingl.minfin.gob.gt',source:child,data:{...packet,token:'0'.repeat(32)}}));assert.equal(el('Preview').hidden,true);
  w.dispatchEvent(new w.MessageEvent('message',{origin:'https://sicoingl.minfin.gob.gt',source:child,data:packet}));
  await new Promise(r=>setImmediate(r));assert.equal(el('Preview').hidden,false,el('Message').textContent);assert.match(el('Progress').textContent,/Actualización recibida/);assert.equal(sent.at(-1).data.type,'toto-report-result');assert.equal(sent.at(-1).data.ok,true);
+ // Changing date or loading history cancels the old connection before a late file arrives.
+ el('Update').click();const stale=sent.at(-1).data;el('Date').onchange();
+ const previousTitle=el('Title').textContent;
+ w.dispatchEvent(new w.MessageEvent('message',{origin:'https://sicoingl.minfin.gob.gt',source:child,data:{...packet,token:stale.token}}));
+ await new Promise(r=>setImmediate(r));assert.equal(el('Title').textContent,previousTitle);assert.equal(el('Update').disabled,false);
+ // Server error ends waiting and allows a deliberate retry; no silent repeated generation.
+ el('Update').click();const failed=sent.at(-1).data;
+ w.dispatchEvent(new w.MessageEvent('message',{origin:'https://sicoingl.minfin.gob.gt',source:child,data:{type:'toto-report-stage',token:failed.token,stopped:true,message:'SICOIN devolvió un error.'}}));
+ assert.equal(el('Update').disabled,false);assert.match(el('Progress').textContent,/devolvió un error/);
  dom.window.close();console.log('PASS: 8 types; wrong origin/type; limits; original row numbering; all PDF rows/sheets/columns; filtering; upload/paging; save/reload; stale-file race.');
 })().catch(e=>{console.error(e);process.exitCode=1});

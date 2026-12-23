@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.0.0
+// @version      2.1.0
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -33,7 +33,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.0</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.1</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -84,7 +84,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'2.0.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'2.1.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -496,7 +496,16 @@ async function dynamicReady(p,field,target){
   }catch{return false}
  },'SICOIN no terminó de preparar '+field+'. Volvé a Preparar para continuar desde los filtros confirmados.');
 }
+async function refreshDynamicRows(){
+ const old=docs().find(d=>documentID(d)==='00818215');
+ if(!old)throw Error('No cargó la tabla de filtros.');
+ // SICOIN's legacy window.parent.frames(...) fails in Safari/Chrome. Use its
+ // read-only toolbar action rather than repeating the filter insertion.
+ toolbar(old,'Consultar todos los Registros').click();
+ await until(()=>{const next=docs().find(d=>documentID(d)==='00818215');return next&&next!==old&&(!next.readyState||next.readyState==='complete')&&next.getElementById('DataGrid1')},'No se actualizó la tabla de filtros. No se volvió a grabar ningún filtro.');
+}
 async function prepareDynamic(p,r){
+ await refreshDynamicRows();
  const existing=dynamicRows();
  if(!dynamicPrefix(r))throw Error('Ingresos tiene filtros diferentes o duplicados. Reabrí el reporte desde Menú de Opciones para empezar limpio. No se borraron ni duplicaron filtros.');
  const stages=[['Fecha Inicial','>=',toDMY(r.from),'Y','txtFecha'],['Fecha Final','<=',toDMY(r.to),'Y','txtFecha'],['CLASE (00)','<=','15','','txtDescriptiva']];
@@ -509,6 +518,8 @@ async function prepareDynamic(p,r){
   setField(d,'AbreParentesis','');setField(d,'CierraParentesis','');
   const save=d.getElementById('btnGrabar');if(!save||save.disabled||save.type!=='button')throw Error('No encontré Grabar filtro disponible.');
   save.click();
+  await until(()=>{try{const next=profileDocument(p);return next!==d&&(!next.readyState||next.readyState==='complete')&&next.getElementById('btnGrabar')}catch{return false}},'SICOIN no confirmó el regreso del editor. No se repitió Grabar.');
+  await refreshDynamicRows();
   await until(()=>{try{return dynamicRows().length===i+1&&dynamicPrefix(r)}catch{return false}},'No se confirmó '+field+'. No se repetirá automáticamente. Revisá la tabla y tocá Preparar para continuar.');
   // The filter grid and editor are separate frames. Reacquire both after saving.
   await until(()=>{try{const next=profileDocument(p);return (!next.readyState||next.readyState==='complete')&&next.getElementById('btnGrabar')&&!next.getElementById('btnGrabar').disabled}catch{return false}},'La tabla confirmó el filtro, pero el formulario sigue cargando. Tocá Preparar para continuar.');
@@ -533,6 +544,7 @@ async function prepareSelected(confirmed=false){
   setField(d,p.kind==='expenses'?'FECHA_INICIO':'P_FECHA_INICIO',toDMY(r.from));
   setField(d,p.kind==='expenses'?'FECHA_FIN':'P_FECHA_FIN',toDMY(r.to));
   if(p.kind==='expenses')for(const id of ['PROGRAMA','ACTIVIDAD','OBRA','GRUPO']){const e=d.getElementById(id);if(e&&!/^tod[oa]s\b/.test(normal(e.selectedOptions[0]?.text)))throw Error('Seleccioná Todos en '+id+' para preparar el reporte completo.');}
+  if(d.getElementById('P_EXPEDIENTE')){const all=[...d.getElementById('P_EXPEDIENTE').options].find(o=>/^todos los expedientes/.test(normal(o.text)));if(!all)throw Error('No encontré Todos los expedientes.');setField(d,'P_EXPEDIENTE',all.value);}
   if(d.getElementById('P_UNIDAD'))selectText(d,'P_UNIDAD','Quetzales');
   const online=d.querySelector('input[name="opGen"][value="opOnLine"]');if(online&&!online.checked)online.click();
   requireExcel(d);
@@ -549,6 +561,7 @@ function validateNative(p,d){
   const r=range(),a=d.getElementById(p.kind==='expenses'?'FECHA_INICIO':'P_FECHA_INICIO'),b=d.getElementById(p.kind==='expenses'?'FECHA_FIN':'P_FECHA_FIN');
   if(a?.value!==toDMY(r.from)||b?.value!==toDMY(r.to))throw Error('Las fechas de SICOIN no coinciden con el panel. Tocá Preparar o ajustá las fechas del panel.');
   const y=d.getElementById(p.kind==='expenses'?'EJERCICIO_L':'P_EJERCICIO');if(y&&y.selectedOptions[0]?.text.trim()!==r.year)throw Error('El ejercicio de SICOIN no coincide.');
+  if(p.kind==='parameters'){const exp=d.getElementById('P_EXPEDIENTE');if(exp&&!/^todos los expedientes/.test(normal(exp.selectedOptions[0]?.text)))throw Error('Seleccioná Todos los expedientes.');if(d.getElementById('P_UNIDAD')&&normal(d.getElementById('P_UNIDAD').selectedOptions[0]?.text)!=='quetzales')throw Error('Seleccioná Quetzales.');}
  }else {if(!dynamicMatches(range()))throw Error('Los filtros de ingresos no coinciden con las fechas y CLASE ≤ 15. Tocá Preparar y revisá la lista.');if(!dynamicGroupsMatch(d))throw Error('Las agrupaciones de ingresos no coinciden: CLASE, SECCION, GRUPO y GRUPO1. Tocá Preparar.');}
 }
 async function nativeDownload(){
@@ -601,7 +614,7 @@ async function exportGrid(accounts,send){
    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=(accounts?'Cuentas_escriturales_CODEDE_y_otras':'Expedientes_pendientes')+'_Totonicapan_'+currentDay()+'.csv';document.documentElement.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
    status.textContent='Se solicitó guardar '+collected.length+' registros de '+seen.size+' páginas en CSV para Excel. '+(accounts?'Incluye todas las fuentes; identificá CODEDE por el nombre completo de la cuenta.':'Conservá el estado de cada expediente al revisarlos.');return;
   }
-  const old=g.page;next.click();await until(()=>{try{return gridData(profileDocument(p)).page>old}catch{return false}},'La página siguiente no cargó. No se descargó una lista incompleta.');
+  const old=g.page;next.click();await until(()=>{try{return gridData(profileDocument(p)).page===old+1}catch{return false}},'La página siguiente no cargó. No se descargó una lista incompleta.');
  }
  throw Error('Se alcanzó el límite de páginas. No se descargó información parcial.');
 }
@@ -642,23 +655,50 @@ window.addEventListener('message',event=>{
  status.textContent='Solicitud de la aplicación: '+data.reportType+'. Tocá Actualizar para preparar, generar y trasladar el reporte sin guardarlo en Descargas.';
  replyReport('toto-report-ready');
 });
+function parameterPrintURL(p,d,button,form){
+ if(p.kind!=='parameters'||!['00816290','00816414','00815432'].includes(p.reportID)||documentID(d)!==p.reportID)throw Error('Reporte de parámetros no reconocido.');
+ const handler=(button.getAttribute('onclick')||'').replace(/\s+/g,'');
+ if(handler!=='ValidarCampos();this.form.submit();returntrue;'||(form.getAttribute('onsubmit')||'').trim()!=='return')throw Error('Cambió el envío de parámetros de SICOIN. No se generó el reporte.');
+ const url=new URL(form.action,d.baseURI);
+ const id=[...url.searchParams].find(([k])=>k.toLowerCase()==='id')?.[1];
+ if(url.origin!==location.origin||url.pathname.toLowerCase()!=='/presentacion/reportes/frmreporteds.aspx'||id!==p.reportID)throw Error('El destino de parámetros no coincide con el reporte seleccionado.');
+ return url;
+}
+function dynamicPrintURL(d){
+ const button=d.getElementById('Ejecutar');
+ if(!/^return\s+NuevaVentana\(\);?$/.test((button?.getAttribute('onclick')||'').trim()))throw Error('Cambió la impresión dinámica de SICOIN. No se generó el reporte.');
+ const condition=d.getElementById('txtRadio')?.value,format=d.getElementById('txtPDF')?.value;
+ if(typeof condition!=='string'||format!=='EXCEL'||!dynamicGroupsMatch(d))throw Error('SICOIN no confirmó el formato y la agrupación del reporte dinámico.');
+ const url=new URL('/presentacion/reportes/frmMuestraRepDinamico.aspx',location.origin);
+ url.search=new URLSearchParams({CONDICION:condition,CORTE:'CLASE',GRUPOS:'SECCION,GRUPO,GRUPO1',FORMATO:'EXCEL',ID:'00818216',TIPO:'1'}).toString();
+ return url;
+}
 async function requestSelectedXls(p,d){
  if(p.importable)return requestXls(transferDates());
  validateNative(p,d);
- const button=d.getElementById(p.kind==='dynamic'?'Ejecutar':p.kind==='expenses'?'grabar':'sbtContinuar'),form=button?.form;
- if(!form||!['image','submit'].includes(button.type)||button.disabled||form.method.toLowerCase()!=='post'||form.enctype!=='application/x-www-form-urlencoded')throw Error('Este reporte requiere completar su impresión original en SICOIN. No se generó ni se trasladó un archivo.');
- // Never guess the effects of a script-controlled submit or send to another route.
- if(button.getAttribute('onclick')||form.getAttribute('onsubmit'))throw Error('Este reporte tiene una impresión controlada por SICOIN que aún requiere revisión. Usá Generar Excel; no se envió una solicitud automática.');
- const action=new URL(form.action,d.baseURI);
- if(action.origin!==location.origin||action.pathname.toLowerCase()!==d.location.pathname.toLowerCase())throw Error('El destino de este formulario requiere revisión. No se generó el reporte.');
+ let action,body,method;
+ if(p.kind==='dynamic'){
+  action=dynamicPrintURL(d);method='GET';
+ }else{
+  const button=d.getElementById(p.kind==='expenses'?'grabar':'sbtContinuar'),form=button?.form;
+  if(!form||!['image','submit'].includes(button.type)||button.disabled||form.method.toLowerCase()!=='post'||form.enctype!=='application/x-www-form-urlencoded')throw Error('Este reporte requiere completar su impresión original en SICOIN. No se generó ni se trasladó un archivo.');
+  if(p.kind==='parameters')action=parameterPrintURL(p,d,button,form);
+  else{
+   if(button.getAttribute('onclick')||form.getAttribute('onsubmit'))throw Error('Este reporte tiene una impresión controlada por SICOIN que aún requiere revisión. Usá Generar Excel; no se envió una solicitud automática.');
+   action=new URL(form.action,d.baseURI);
+   if(action.origin!==location.origin||action.pathname.toLowerCase()!==d.location.pathname.toLowerCase())throw Error('El destino de este formulario requiere revisión. No se generó el reporte.');
+  }
+  body=new URLSearchParams();for(const [name,value] of new d.defaultView.FormData(form)){if(typeof value!=='string')throw Error('Formulario no compatible.');body.append(name,value);}
+  if(!button.name&&p.kind!=='parameters')throw Error('La impresión no tiene un nombre verificable.');
+  if(p.kind==='parameters'){/* Native handler submits the form without a named submit control. */}
+  else if(button.type==='image'){body.set(button.name+'.x','1');body.set(button.name+'.y','1');}else body.set(button.name,button.value);
+  method='POST';
+ }
  const key=printKey(p,d);
  if(sessionStorage.getItem(key))throw Error('Este reporte ya se solicitó. No se repetirá automáticamente; revisá la descarga o el resultado anterior.');
- const body=new URLSearchParams();for(const [name,value] of new d.defaultView.FormData(form)){if(typeof value!=='string')throw Error('Formulario no compatible.');body.append(name,value);}
- if(!button.name)throw Error('La impresión no tiene un nombre verificable.');
- if(button.type==='image'){body.set(button.name+'.x','1');body.set(button.name+'.y','1');}else body.set(button.name,button.value);
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);sessionStorage.setItem(key,'requested');
  try{
-  let response=await fetch(action.href,{method:'POST',body,credentials:'same-origin',mode:'same-origin',signal:controller.signal}),bytes=await readLimited(response);
+  let response=await fetch(action.href,{method,body,credentials:'same-origin',mode:'same-origin',signal:controller.signal}),bytes=await readLimited(response);
   if(new Uint8Array(bytes)[0]!==208){const link=reportLink(new TextDecoder().decode(bytes),response.url);response=await fetch(link,{credentials:'same-origin',mode:'same-origin',signal:controller.signal});bytes=await readLimited(response);}
   return checkXls(bytes);
  }catch(error){if(error.name==='AbortError')throw Error('SICOIN no respondió a tiempo. La solicitud pudo procesarse; no se repetirá automáticamente.');throw error;}finally{clearTimeout(timer);}
@@ -690,14 +730,14 @@ async function updateRequestedReport(){
   });
   replyReport('toto-report-file',{bytes,extension,reportType:p.name,to:request.to});
   const result=await received;status.textContent=result.message;if(!result.ok)throw Error(result.message);
- }catch(error){replyReport('toto-report-stage',{message:error.message});throw error;}
+ }catch(error){replyReport('toto-report-stage',{message:error.message,stopped:true});throw error;}
 }
 updateReportButton.onclick=()=>runAction(updateRequestedReport);
 const originalDownload=downloadButton.onclick;
 async function runAction(fn){
  if(actionBusy||transferBusy)return;actionBusy=true;
  const buttons=[nav,excel,downloadButton,generateButton,fileButton,sendFileButton,exportListButton,saveAccountsButton,updateReportButton];sel.disabled=true;buttons.forEach(b=>b.disabled=true);
- try{await fn()}catch(e){status.textContent=e.message}finally{actionBusy=false;sel.disabled=false;buttons.forEach(b=>b.disabled=false);updateActions()}
+ try{await fn()}catch(e){status.textContent=e.message;if(fn===updateRequestedReport)replyReport('toto-report-stage',{message:e.message,stopped:true});}finally{actionBusy=false;sel.disabled=false;buttons.forEach(b=>b.disabled=false);updateActions()}
 }
 nav.onclick=()=>runAction(openSelected);excel.onclick=()=>runAction(prepareSelected);downloadButton.onclick=()=>runAction(nativeDownload);exportListButton.onclick=()=>runAction(()=>exportGrid(false));
 saveAccountsButton.onclick=()=>runAction(sendAccounts);

@@ -24,7 +24,7 @@ function normalizeSheets(sheets){
 function inspect(sheets,type){
  if(!TYPES.includes(type))throw Error('Seleccioná un reporte válido.');
  const header=sheets.map(s=>s.rows.slice(0,35).map(r=>r.values.join(' ')).join(' ')).join(' '),t=norm(header);
- const ids=[...new Set(header.match(/\b12\d{6}\b/g)||[])];
+ const ids=[...new Set([...t.matchAll(/clasificacion institucional\s*:?\s*(12\d{6})\b/g)].map(m=>m[1]))];
  if(ids.some(id=>id!=='12100801'))throw Error('El encabezado contiene una clasificación institucional distinta de 12100801.');
  if(/municipalidad de /.test(t)&&!t.includes('municipalidad de totonicapan'))throw Error('El encabezado identifica otra municipalidad.');
  const found=[];
@@ -100,37 +100,40 @@ function mount(){
   disconnect();
   const type=$('Type').value,to=$('Date').value;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(to)||!Number.isFinite(Date.parse(to))||new Date(to).toISOString().slice(0,10)!==to||to>today()||to.slice(0,4)!==today().slice(0,4)){message('Elegí una fecha válida del ejercicio actual.',true);return;}
+  if(['CODEDE','Pendientes'].includes(type)&&to!==today()){message('Esta consulta muestra el estado actual. Seleccioná la fecha de hoy.',true);return;}
   const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
-  const child=window.open('https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx','toto-sicoin-reports');
+  const child=window.open('https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx','_blank');
   if(!child){message('Safari no abrió SICOIN. Permití la ventana y volvé a tocar Actualizar.',true);return;}
   const request={type:'toto-report-request',token,reportType:type,from:to.slice(0,4)+'-01-01',to};
   const post=()=>child.postMessage(request,'https://sicoingl.minfin.gob.gt');
+  const expired=()=>{disconnect();$('Progress').textContent='No se completó la recepción. Revisá la pestaña de SICOIN antes de volver a generar.';};
   let received=false;
   const listener=async event=>{
-   if(event.origin!=='https://sicoingl.minfin.gob.gt'||event.source!==child||event.data?.token!==token)return;
+   if(connection?.token!==token||event.origin!=='https://sicoingl.minfin.gob.gt'||event.source!==child||event.data?.token!==token)return;
    const data=event.data;
-   if(data.type==='toto-report-ready'){if(connection)clearInterval(connection.timer);$('Progress').textContent='Conectado con SICOIN. En el panel azul tocá Actualizar '+type+' y enviar. Mantené SICOIN visible mientras termina.';return;}
-   if(data.type==='toto-report-stage'){$('Progress').textContent=String(data.message||'').slice(0,600);return;}
+   if(data.type==='toto-report-ready'){clearInterval(connection.timer);clearTimeout(connection.timeout);connection.timeout=setTimeout(expired,600000);$('Progress').textContent='Conectado con SICOIN. En el panel azul tocá Actualizar '+type+' y enviar. Mantené SICOIN visible mientras termina.';return;}
+   if(data.type==='toto-report-stage'){$('Progress').textContent=String(data.message||'').slice(0,600);if(data.stopped)disconnect();return;}
    if(data.type!=='toto-report-file'||received)return;
    if(data.reportType!==type||data.to!==to||!(data.bytes instanceof ArrayBuffer)||!data.bytes.byteLength||data.bytes.byteLength>12000000||!['xls','csv'].includes(data.extension)){message('El reporte recibido no coincide o excede el tamaño permitido.',true);return;}
    received=true;reading++;$('Type').value=type;$('Date').value=to;
    const loaded=await loadFile({name:type.replace(/\s/g,'_')+'_'+to+'.'+data.extension,size:data.bytes.byteLength,arrayBuffer:async()=>data.bytes});
+   if(connection?.token!==token)return;
    const ok=loaded===true&&!!report&&!dirty;
    child.postMessage({type:'toto-report-result',token,ok,message:ok?'Reporte recibido y abierto en la aplicación. Revisalo antes de guardar o generar PDF.':$('Message').textContent},'https://sicoingl.minfin.gob.gt');
    $('Progress').textContent=ok?'Actualización recibida. La información está visible abajo; podés generar el PDF. Aún no se guardó en Neon.':'No se pudo cargar el reporte recibido.';
    disconnect();
   };
   window.addEventListener('message',listener);
-  connection={listener,timer:setInterval(post,1500),timeout:setTimeout(()=>{disconnect();$('Progress').textContent='No se completó la recepción. Revisá SICOIN y activá el script 2.0; no vuelvas a generar si ya está procesando.';},600000)};
-  $('Update').disabled=true;$('Progress').textContent='Esperando conexión con SICOIN. Iniciá sesión si hace falta y activá el script 2.0 en esa pestaña.';post();
+  connection={token,listener,timer:setInterval(post,1500),timeout:setTimeout(()=>{disconnect();$('Progress').textContent='SICOIN no confirmó conexión. Iniciá sesión y activá el script 2.1. Si estás usando el icono de inicio, probá abrir ambas páginas en Safari; esta conexión necesita mantenerlas comunicadas.';},45000)};
+  $('Update').disabled=true;$('Progress').textContent='Esperando conexión con SICOIN. Iniciá sesión si hace falta y activá el script 2.1 en esa pestaña.';post();
  };
- $('Type').onchange=()=>{disconnect();reading++;report=null;$('File').value='';$('Confirm').checked=false;dirty=false;render();message('Seleccioná el archivo de '+$('Type').value+'.');};
- $('Confirm').onchange=()=>{meta();render();};$('Date').onchange=()=>{meta();render();};
+ $('Type').onchange=()=>{disconnect();reading++;report=null;$('File').value='';$('Confirm').checked=false;dirty=false;render();message('Tocá Actualizar desde SICOIN o seleccioná un archivo de '+$('Type').value+'.');};
+ $('Confirm').onchange=()=>{meta();render();};$('Date').onchange=()=>{disconnect();reading++;meta();render();};
  $('Sheet').onchange=$('Search').oninput=()=>{page=0;render();};$('Prev').onclick=()=>{page--;render();};$('Next').onclick=()=>{page++;render();};
  $('Special').onclick=()=>document.querySelector('.view-tab[data-view="'+($('Type').value==='CODEDE'?'cuentas':'carga')+'"]').click();
  $('Save').onclick=async()=>{if(!report||!$('Confirm').checked||dirty)return;meta();const date=report.date;if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||date>today()){message('Elegí una fecha de consulta válida, sin fecha futura.',true);return;}$('Save').disabled=true;
   try{const saved={...report,id:crypto.randomUUID(),savedAt:new Date().toISOString()};await store('readwrite',s=>s.add(saved));await history();message('Consulta guardada en este navegador. Podés recuperarla en la lista. No se envió a Neon.');}catch(e){message(e.message,true);}finally{render();}};
- $('Load').onclick=async()=>{reading++;try{const id=$('History').value;if(!id)return;const r=await store('readonly',s=>s.get(id));if(!r)throw Error('No se encontró esa consulta.');r.check=inspect(r.sheets,r.type);display(r);message('Consulta recuperada de este navegador.');}catch(e){message(e.message,true);}};
+ $('Load').onclick=async()=>{disconnect();const loadToken=++reading;try{const id=$('History').value;if(!id)return;const r=await store('readonly',s=>s.get(id));if(loadToken!==reading)return;if(!r)throw Error('No se encontró esa consulta.');r.check=inspect(r.sheets,r.type);display(r);message('Consulta recuperada de este navegador.');}catch(e){message(e.message,true);}};
  $('Pdf').onclick=()=>{if(!report)return;meta();try{const C=window.jspdf?.jsPDF;if(!C)throw Error('No se cargó el generador PDF. Recargá con conexión.');const pdf=buildPDF(C,report,$('Search').value);pdf.save('Informe_'+report.type.replace(/\s/g,'_')+'_'+report.date+'.pdf');message('PDF generado con todas las filas que coinciden en todas las hojas.');}catch(e){message(e.message,true);}};
  function route(){if(!location.hash.startsWith('#reportes'))return;const params=new URLSearchParams(location.hash.split('?')[1]||'');const t=params.get('tipo');if(t&&TYPES.includes(t)&&t!==$('Type').value){$('Type').value=t;$('Type').dispatchEvent(new Event('change'));}document.querySelector('.view-tab[data-view="reportes"]').click();}
  document.querySelectorAll('.view-tab').forEach(t=>t.addEventListener('click',()=>document.body.classList.toggle('reports-view',t.dataset.view==='reportes')));window.addEventListener('hashchange',route);route();render();history().catch(()=>message('El historial local no está disponible. Podés cargar el archivo y generar el PDF sin guardarlo.',true));
