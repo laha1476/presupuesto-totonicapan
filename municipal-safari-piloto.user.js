@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.2.1
+// @version      2.3.0
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -33,7 +33,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.2.1</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.3.0</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -84,7 +84,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'2.2.1',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'2.3.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -315,17 +315,19 @@ function connectApp(fragment='sicoin-import'){
  }
  return {ready,post,expect,close(){if(closed)return;closed=true;clearInterval(hello);clearTimeout(readyTimer);window.removeEventListener('message',listener);for(const p of waiters.values()){clearTimeout(p.timer);p.reject(Error('Conexión terminada.'));}waiters.clear();}};
 }
-async function transfer(generate){
+async function transfer(generate,automatic=false){
  if(transferBusy)return;
  let conn;
  try{
-  const info=generate?transferDates():null;
-  if(generate)assertCanGenerate(info);
+  const info=generate?(automatic?range():transferDates()):null;
+  if(automatic){verify();if(!info.from.endsWith('-01-01'))throw Error('El presupuesto requiere un corte desde el 1 de enero.');}
+  if(generate&&!automatic)assertCanGenerate(info);
   if(!generate&&!selectedFile)throw Error('Elegí primero el XLS descargado.');
-  if(generate&&!confirm('¿Generar una sola vez el consolidado del '+info.from.split('-').reverse().join('/')+' al '+info.to.split('-').reverse().join('/')+' y llevarlo a la aplicación? Si el corte ya existe, no se imprimirá.'))return;
+  if(generate&&!automatic&&!confirm('¿Generar una sola vez el consolidado del '+info.from.split('-').reverse().join('/')+' al '+info.to.split('-').reverse().join('/')+' y llevarlo a la aplicación? Si el corte ya existe, no se imprimirá.'))return;
   conn=connectApp();transferBusy=true;
+  if(automatic)primary.disabled=true;
   generateButton.disabled=fileButton.disabled=sendFileButton.disabled=downloadButton.disabled=true;
-  status.textContent='Conectando con la aplicación en la otra pestaña…';
+  status.textContent='1 de 4 · Conectando con la aplicación y comprobando el corte…';
   await conn.ready;
   let bytes;
   if(generate){
@@ -333,17 +335,23 @@ async function transfer(generate){
    const answer=await pending;
    if(answer.error)throw Error(answer.error);
    if(answer.exists){const message='El corte del '+info.to.split('-').reverse().join('/')+' ya está guardado. No se imprimió ni se reemplazó.';status.textContent=message;conn.post('sicoin-stage',{stage:'duplicate',to:info.to});return;}
-   conn.post('sicoin-stage',{stage:'generating'});status.textContent='Generando una sola vez el XLS…';
+   if(automatic){
+    status.textContent='2 de 4 · Preparando fechas, ejercicio y Excel…';
+    try{profileDocument(currentProfile())}catch{await openSelected()}
+    await prepareSelected(true);
+   }
+   conn.post('sicoin-stage',{stage:'generating'});status.textContent='3 de 4 · Obteniendo el XLS original…';
    const fresh=transferDates();if(fresh.from!==info.from||fresh.to!==info.to)throw Error('Las fechas cambiaron. No se imprimió.');
    bytes=await requestXls(fresh);
   }else{bytes=checkXls(await selectedFile.arrayBuffer());}
   if(!generate)selectedFile=new File([bytes],selectedFile.name,{type:'application/vnd.ms-excel'});
-  const result=conn.expect('sicoin-result');conn.post('sicoin-file',generate?{bytes,from:info.from,to:info.to}:{bytes,inferPeriod:true});
+  status.textContent=automatic?'4 de 4 · Verificando los 11 importes y guardando el corte…':'Enviando el XLS…';
+  const result=conn.expect('sicoin-result','',240000);conn.post('sicoin-file',generate?{bytes,from:info.from,to:info.to,saveAutomatically:automatic}:{bytes,inferPeriod:true});
   conn.post('sicoin-stage',{stage:'checking'});
   const answer=await result;status.textContent=answer.message;
   if(answer.ok){fileInput.value='';sendFileButton.hidden=false;}
  }catch(err){status.textContent=err.message;conn?.post('sicoin-stage',{stage:'stopped'});}
- finally{conn?.close();transferBusy=false;generateButton.disabled=fileButton.disabled=sendFileButton.disabled=downloadButton.disabled=false;}
+ finally{conn?.close();transferBusy=false;generateButton.disabled=fileButton.disabled=sendFileButton.disabled=downloadButton.disabled=false;if(automatic)primary.disabled=false;}
 }
 fileButton.onclick=()=>fileInput.click();
 fileInput.onchange=()=>{const f=fileInput.files[0];if(!f)return;if(!/\.xls$/i.test(f.name)||!f.size||f.size>20000000){selectedFile=null;sendFileButton.hidden=true;status.textContent='Elegí el XLS original de hasta 20 MB.';return;}selectedFile=f;sendFileButton.hidden=false;status.textContent='XLS seleccionado. Tocá Llevar XLS a la aplicación. Las fechas se leerán del archivo; no necesitás abrir el reporte ni imprimir otra vez.';};
@@ -395,7 +403,7 @@ function range(){
  if(!valid(from)||!valid(to)||from>to||to>day||from.slice(0,4)!==day.slice(0,4)||to.slice(0,4)!==day.slice(0,4))throw Error('Elegí fechas válidas del ejercicio actual, desde ≤ hasta y sin fechas futuras.');
  return {from,to,year:day.slice(0,4)};
 }
-function documentID(d){return new URL(d.location.href).searchParams.get('ID')||new URL(d.location.href).searchParams.get('id')}
+function documentID(d){try{const u=new URL(d.location.href);return u.searchParams.get('ID')||u.searchParams.get('id')}catch{return null}}
 function profileDocument(p=currentProfile()){
  const candidates=docs().filter(d=>{
   const path=d.location.pathname.toLowerCase();
@@ -417,6 +425,8 @@ function accountsOpenError(previousDocuments){
 }
 async function openSelected(){
  verify();const p=currentProfile(),u=new URL(p.entry,location.origin);
+ try{return profileDocument(p)}catch{}
+ if(p.kind==='accounts'&&docs().some(d=>documentID(d)==='00814267'&&d.getElementById('DataGrid1')))return;
  const menu=docs().find(d=>/\/menu\/frmmenu.aspx$/i.test(d.location.pathname));
  const matches=menu?[...menu.querySelectorAll('a[id^="itemTextLink"]')].filter(a=>{
   const href=(a.getAttribute('href')||'').replace(/\\/g,'');
@@ -629,13 +639,13 @@ async function exportGrid(accounts,send){
 }
 async function sendAccounts(){
  verify();
- profileDocument(profiles[7]);
- if(!confirm('¿Enviar todas las cuentas escriturales de Totonicapán a la aplicación para guardarlas en Neon?'))return;
+ // Open the receiving window during the tap; finish navigation before reading accounts.
  const conn=connectApp('sicoin-accounts');
  try{
   status.textContent='Conectando con la aplicación…';
   await conn.ready;
   conn.post('accounts-stage',{message:'Volvé a SICOIN y mantené esa pestaña visible mientras se leen todas las páginas.'});
+  try{profileDocument(profiles[7])}catch{await openSelected()}
   const report=await exportGrid(true,true);
   if(new Blob([report.text]).size>5000000)throw Error('El reporte supera el límite de 5 MB.');
   const result=conn.expect('accounts-result','',180000);
@@ -747,7 +757,7 @@ updateReportButton.onclick=()=>runAction(updateRequestedReport);
 const originalDownload=downloadButton.onclick;
 async function runAction(fn){
  if(actionBusy||transferBusy)return;actionBusy=true;
- const buttons=[nav,excel,downloadButton,generateButton,fileButton,sendFileButton,exportListButton,saveAccountsButton,updateReportButton];sel.disabled=true;buttons.forEach(b=>b.disabled=true);
+ const buttons=[primary,nav,excel,downloadButton,generateButton,fileButton,sendFileButton,exportListButton,saveAccountsButton,updateReportButton];sel.disabled=true;buttons.forEach(b=>b.disabled=true);
  try{await fn()}catch(e){status.textContent=e.message;if(fn===updateRequestedReport)replyReport('toto-report-stage',{message:e.message,stopped:true});}finally{actionBusy=false;sel.disabled=false;buttons.forEach(b=>b.disabled=false);updateActions()}
 }
 nav.onclick=()=>runAction(openSelected);excel.onclick=()=>runAction(prepareSelected);downloadButton.onclick=()=>runAction(nativeDownload);exportListButton.onclick=()=>runAction(()=>exportGrid(false));
@@ -755,6 +765,30 @@ saveAccountsButton.onclick=()=>runAction(sendAccounts);
 const originalGenerate=generateButton.onclick,originalSend=sendFileButton.onclick;
 generateButton.onclick=()=>{if(!currentProfile().importable)return;sel.disabled=true;Promise.resolve(originalGenerate()).finally(()=>{sel.disabled=false;updateActions()})};
 sendFileButton.onclick=()=>{if(!currentProfile().importable)return;sel.disabled=true;Promise.resolve(originalSend()).finally(()=>{sel.disabled=false;updateActions()})};
-updateActions();status.textContent='Elegí un reporte. Los botones y filtros cambian según tu selección.';
+const primary=document.createElement('button');
+primary.id='totoActualizar';primary.style.cssText='background:#fff;color:#113e7c;font-weight:750;padding:14px;border:2px solid #8bb9f1';
+rangeBox.after(primary);
+const extras=document.createElement('details');extras.style.cssText='width:100%;padding:8px 0;background:transparent;box-shadow:none;max-height:none';
+const extrasTitle=document.createElement('summary');extrasTitle.textContent='Opciones adicionales y recuperación';extras.append(extrasTitle);
+help.after(extras);
+for(const control of [nav,excel,generateButton,downloadButton,fileButton,sendFileButton,saveAccountsButton,exportListButton,reportLibrary,updateReportButton,movePanel,diagnose,diagnosticBox,copyDiagnostic])extras.append(control);
+status.setAttribute('aria-live','polite');
+const originalUpdateActions=updateActions;
+updateActions=function(){
+ originalUpdateActions();
+ const p=currentProfile();
+ primary.disabled=actionBusy||transferBusy;
+ primary.textContent=p.importable?'Actualizar presupuesto':p.kind==='accounts'?'Actualizar cuentas y CODEDE':appRequest?.reportType===p.name?'Actualizar '+p.name+' y guardar':'Actualizar '+p.name+' desde la aplicación';
+ help.textContent=p.importable?'Abre el consolidado, prepara el Excel, comprueba los 11 importes y guarda un corte nuevo. Los cortes existentes se conservan.':p.kind==='accounts'?'Lee todas las cuentas y confirma su guardado en la aplicación. Si hay varias cuentas de tesorería, te pedirá elegir una.':'La actualización se inicia desde Reportes SICOIN en la aplicación. Las herramientas manuales están en Opciones adicionales.';
+};
+primary.onclick=()=>{
+ if(actionBusy||transferBusy)return;
+ if(currentProfile().importable){sel.disabled=true;transfer(true,true).finally(()=>{sel.disabled=false;updateActions()});}
+ else if(currentProfile().kind==='accounts')runAction(sendAccounts);
+ else if(appRequest?.reportType===currentProfile().name)runAction(updateRequestedReport);
+ else reportLibrary.click();
+};
+root.querySelector('details').open=true;
+updateActions();status.textContent='Elegí la fecha de corte y tocá Actualizar presupuesto. Mantené abiertas SICOIN y la aplicación.';
 
 })();

@@ -936,7 +936,7 @@ el('Read').onclick=()=>location.reload();
 
   <!-- ============ VISTA: CARGAR INFORMACIÓN ============ -->
 <div class="view-panel" id="viewReportes"></div>
-<template id="reportesSafariHelp"><details><summary>Activar el ayudante 2.2.1 en Safari</summary><p>Durante la actualización, ambas páginas deben permanecer abiertas en Safari. Instalá el ayudante 2.2.1 o creá un marcador con el código de abajo. Después de iniciar la actualización e ingresar a SICOIN, activá ese marcador una vez. Los pasos siguientes se ejecutan automáticamente.</p><p>El ayudante no inicia sesión ni lee tu contraseña. Solo atiende la solicitud que empezaste desde esta aplicación.</p><textarea style="width:100%;min-height:90px" readonly aria-label="Código del marcador">javascript:(function(){if(location.hostname!==&#x27;sicoingl.minfin.gob.gt&#x27;){alert(&#x27;Abrí SICOIN e iniciá sesión primero.&#x27;);return}if(document.getElementById(&#x27;totoReportes&#x27;)){alert(&#x27;Recargá SICOIN para retirar el panel anterior y activá este marcador.&#x27;);return}var s=document.createElement(&#x27;script&#x27;);s.src=&#x27;https://laha1476.github.io/presupuesto-totonicapan/municipal-safari-piloto.user.js?v=2.2.1&#x27;;document.head.appendChild(s)})();</textarea><p><a href="municipal-safari-piloto.user.js">Archivo del ayudante 2.2.1</a></p></details></template>
+<template id="reportesSafariHelp"><details><summary>Activar el ayudante 2.3.0 en Safari</summary><p>Durante la actualización, ambas páginas deben permanecer abiertas en Safari. Instalá el ayudante 2.3.0 o creá un marcador con el código de abajo. Después de iniciar la actualización e ingresar a SICOIN, activá ese marcador una vez. Los pasos siguientes se ejecutan automáticamente.</p><p>El ayudante no inicia sesión ni lee tu contraseña. Solo atiende la solicitud que empezaste desde esta aplicación.</p><textarea style="width:100%;min-height:90px" readonly aria-label="Código del marcador">javascript:(function(){if(location.hostname!==&#x27;sicoingl.minfin.gob.gt&#x27;){alert(&#x27;Abrí SICOIN e iniciá sesión primero.&#x27;);return}if(document.getElementById(&#x27;totoReportes&#x27;)){alert(&#x27;Recargá SICOIN para retirar el panel anterior y activá este marcador.&#x27;);return}var s=document.createElement(&#x27;script&#x27;);s.src=&#x27;https://laha1476.github.io/presupuesto-totonicapan/municipal-safari-piloto.user.js?v=2.3.0&#x27;;document.head.appendChild(s)})();</textarea><p><a href="municipal-safari-piloto.user.js">Archivo del ayudante 2.3.0</a></p></details></template>
 <div class="view-panel" id="viewCuentas">
 <style>
 #viewCuentas{padding-bottom:180px}#viewCuentas *{box-sizing:border-box}#viewCuentas .ce-box{background:var(--paper,#fff);border:1px solid var(--rule,#d9d1bf);border-radius:14px;padding:20px;margin:16px 0}#viewCuentas h2{margin:0 0 12px}#viewCuentas p{line-height:1.5}#viewCuentas input:not([type=checkbox]),#viewCuentas select{font:16px var(--sans,system-ui);padding:11px;border:1px solid #b9c5d2;border-radius:8px;max-width:100%;width:100%;background:white;color:#16233a}#viewCuentas label{display:block;font-size:14px;font-weight:600}#viewCuentas .ce-flex{display:flex;flex-wrap:wrap;gap:12px;align-items:end}#viewCuentas .ce-flex>label{flex:1;min-width:180px}#viewCuentas .ce-check{display:flex;gap:10px;align-items:start;margin:14px 0}#viewCuentas .ce-check input{width:20px;height:20px;flex-shrink:0}#viewCuentas .ce-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}#viewCuentas .ce-cards div{padding:16px;background:#edf4fc;border-radius:12px}#viewCuentas .ce-cards span{display:block;font-size:12px;margin-bottom:8px}#viewCuentas .ce-cards strong{font-size:20px;overflow-wrap:anywhere}#viewCuentas .ce-table{overflow:auto}#viewCuentas table{width:100%;border-collapse:collapse;font-size:14px}#viewCuentas th,#viewCuentas td{text-align:right;padding:12px;border-bottom:1px solid #d5dbe3}#viewCuentas th:first-child,#viewCuentas th:nth-child(2),#viewCuentas td:first-child,#viewCuentas td:nth-child(2){text-align:left}#viewCuentas .ce-name{min-width:260px;white-space:normal}#viewCuentas small{display:block;font-size:12px;color:#4e647a;margin-top:6px}#viewCuentas .ce-error{color:#a62a24}#ceMessage{padding:12px;background:#edf4fc;border-radius:8px}#viewCuentas button:disabled{opacity:.5;cursor:not-allowed}#viewCuentas [hidden]{display:none!important}.accounts-view .topbar-title>p,.accounts-view .top-actions,.accounts-view .side-tools,.accounts-view .foot,.accounts-view #semaforo{display:none}
@@ -4687,7 +4687,7 @@ function safariBox(b,i){
  const details=node('details','','safariBox');details.append(node('summary','Obtener reporte en Safari'));
  const route=['Ejecución → Egresos → Reportes → Ejecución de Egresos Consolidado del Ejercicio','Ejecución → Reportes → Dinámico de ejecución presupuestaria de ingresos. Usá CLASE ≤ 15, corte CLASE, sección, grupo y grupo 1.','Ejecución → Modificaciones Presupuestarias → Modificaciones Presupuestarias. Revisá un expediente pendiente a la vez.','Ejecución → Modificaciones Presupuestarias → Reportes. Para ejecución por ingresos o egresos, entrá a su carpeta de reportes.','Tesorería → Administración de cuentas → Cuenta única del tesoro → Sel → Escriturales. Revisá todas las páginas.'][i];
  details.append(node('p',route),node('p','Con la extensión Userscripts de Safari, instalá el ayudante una vez y permitilo solo en SICOIN GL. Después de iniciar sesión, elegí la ruta en el panel azul. Comprobá filtros e imprimí una vez. Volvé aquí y abrí la descarga.'));
- const install=node('a','Ver ayudante de Safari ↗');install.href='./municipal-safari.user.js';install.target='_blank';install.rel='noopener noreferrer';
+ const install=node('a','Ver ayudante de Safari ↗');install.href='./municipal-safari-piloto.user.js?v=2.3.0';install.target='_blank';install.rel='noopener noreferrer';
  const link=node('a','Abrir SICOIN GL ↗');link.href=official;link.target='_blank';link.rel='noopener noreferrer';details.append(install,link);b.append(details)
 }
 el('Phone').onclick=()=>{const b=bubble('Consulta con Atajos');mobileBox(b)};
@@ -4949,8 +4949,13 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
         document.querySelector('.view-tab[data-view="carga"]').click();
         renderXlsxResult(result);
         document.getElementById('xlsxPreview').scrollIntoView({block:'start'});
-        notice.textContent='XLS recibido: municipio, fechas y 11 importes verificados. Revisá la vista previa y tocá Guardar este corte. Todavía no se guardó en la base de datos.';
-        reply('sicoin-result',{ok:true,duplicate:false,message:notice.textContent});
+        if(msg.saveAutomatically===true){
+          const outcome=await saveTransferredCut();
+          reply('sicoin-result',{...outcome,message:notice.textContent});
+        }else{
+          notice.textContent='XLS recibido: municipio, fechas y 11 importes verificados. Revisá la vista previa y tocá Guardar este corte. Todavía no se guardó en la base de datos.';
+          reply('sicoin-result',{ok:true,duplicate:false,message:notice.textContent});
+        }
         // A separate download preserves the original, without regeneration.
         const a=document.createElement('a'),url=URL.createObjectURL(new Blob([msg.bytes],{type:'application/vnd.ms-excel'}));
         a.href=url;a.download='SICOIN_Totonicapan_'+to+'.xls';a.textContent=' Conservar XLS original';notice.append(a);
@@ -4958,19 +4963,19 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
       }catch(err){fail(err.message||'No se pudo recibir el archivo. No se guardó nada.');}
       finally{receiving=false;}
     });
-    // Never invoke the replacement save path for a transferred report.
-    document.getElementById('btnSaveXlsx').addEventListener('click',async e=>{
-      if(!bridgeResult||lastXlsxParseResult!==bridgeResult)return;
-      e.preventDefault();e.stopImmediatePropagation();
-      if(saveStarted)return;
+    // Both automatic and manual transfers use insertion only, never replacement.
+    async function saveTransferredCut(){
+      if(!bridgeResult||lastXlsxParseResult!==bridgeResult||saveStarted)return {ok:false};
       saveStarted=true;
-      const button=e.currentTarget;button.disabled=true;
+      const button=document.getElementById('btnSaveXlsx');button.disabled=true;
       const result=bridgeResult,pe=result.period.periodEnd,ps=result.period.periodStart;
       try{
-        if(await exists(pe))throw Error('El corte ya existe. No se reemplazó.');
+        if(await exists(pe)){
+          notice.textContent='El corte del '+fmtDate(pe)+' ya está guardado. No se reemplazó.';
+          return {ok:true,duplicate:true};
+        }
         const rows=flattenPrograms(result.programas,pe,ps,currentMemberName());
         if(!rows.length)throw Error('No hay obras para guardar.');
-        // One insert request; no deletion, replacement, upsert or automatic retry.
         notice.textContent='Guardando el corte nuevo. No cierres esta pestaña…';
         const saved=await supabaseClient.from(TABLE).insert(rows).select('id');
         if(saved.error)throw Error('No se confirmó el guardado. Revisá el tablero antes de intentar otra carga.');
@@ -4978,8 +4983,15 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
         setYearFor(pe);state.snapshots=await loadPeriods([pe]);state.selectedPeriod=pe;render();
         const savedCut=state.snapshots.find(x=>x.periodEnd===pe);
         if(!savedCut||savedCut.rows.length!==rows.length||!FIELDS.every(k=>Math.round(savedCut.rows.reduce((n,r)=>n+Number(r[FIELD_MAP[k]]||0),0)*100)===Math.round(result.grandTotal[k]*100)))throw Error('La respuesta de guardado llegó, pero falta confirmar el corte en el tablero. No repitas la carga.');
-        notice.textContent='Corte del '+fmtDate(pe)+' guardado y visible en el tablero. Carga asistida desde SICOIN en iPhone.'+(metaOK?'':' No se pudo guardar la ficha de validación.');
-      }catch(err){notice.textContent=err.message;}
+        notice.textContent='Presupuesto actualizado al '+fmtDate(pe)+'. Corte guardado y comprobado en el tablero.'+(metaOK?'':' No se pudo guardar la ficha de validación.');
+        document.querySelector('.view-tab[data-view="resumen"]')?.click();
+        return {ok:true,saved:true};
+      }catch(err){notice.textContent=err.message;return {ok:false};}
+    }
+    document.getElementById('btnSaveXlsx').addEventListener('click',async e=>{
+      if(!bridgeResult||lastXlsxParseResult!==bridgeResult)return;
+      e.preventDefault();e.stopImmediatePropagation();
+      await saveTransferredCut();
     },true);
     reply('sicoin-ready');
   })();
