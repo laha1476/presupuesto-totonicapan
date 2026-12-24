@@ -4851,6 +4851,79 @@ window.addEventListener('municipalReturn',e=>{if(!d.open)el('Fab').click();recei
 window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.search).has('asistente')&&!document.querySelector('dialog[open]'))el('Fab').click()});
 })();
 
+  // Reports and the original dashboard share the same validated, insert-only path.
+  const expenseSyncs=new Map();
+  window.syncEgresosBudget=function(report){
+    const key=report.date;
+    if(expenseSyncs.has(key))return expenseSyncs.get(key);
+    const task=syncExpenseReport(report).finally(()=>expenseSyncs.delete(key));
+    expenseSyncs.set(key,task);return task;
+  };
+  async function syncExpenseReport(report){
+    if(report.type!=='Egresos')throw Error('Solo Egresos consolidado actualiza el presupuesto.');
+    const from=report.from,to=report.date;
+    const validDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
+    if(!validDate(from)||!validDate(to)||!from.endsWith('-01-01')||from>to||from.slice(0,4)!==to.slice(0,4))throw Error('El presupuesto requiere un corte acumulado desde el 1 de enero. El reporte queda conservado.');
+    if(!supabaseClient)throw Error('No hay conexión con el presupuesto.');
+    // Recover original row positions. Only decimal amounts become numbers; codes keep their zeros.
+    const rows=[];
+    for(const row of report.sheets[0].rows){
+      if(!Number.isInteger(row.number)||row.number<1||row.number>20000)throw Error('Número de fila inválido.');
+      rows[row.number-1]=row.values.map(value=>{
+        const s=String(value??'').trim();
+        return /^-?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}$/.test(s)?Number(s.replace(/,/g,'')):s;
+      });
+    }
+    for(let i=0;i<rows.length;i++)if(!rows[i])rows[i]=[];
+    const response=await fetch('control-egresos.html',{credentials:'same-origin'});
+    if(!response.ok)throw Error('No se pudo cargar el verificador de los 11 importes.');
+    const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+    const parser=doc.getElementById('parser')?.textContent;
+    if(!parser)throw Error('El verificador de egresos no está disponible.');
+    const code=parser+'\nself.onmessage=e=>{try{self.postMessage({result:verify(e.data.rows,e.data.from,e.data.to,()=>{})});}catch(error){self.postMessage({error:error.message});}}';
+    const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
+    const checked=await new Promise((resolve,reject)=>{
+      let worker,timer;const finish=(error,result)=>{clearTimeout(timer);worker?.terminate();URL.revokeObjectURL(url);error?reject(error):resolve(result);};
+      try{worker=new Worker(url);timer=setTimeout(()=>finish(Error('La verificación tardó demasiado.')),120000);
+        worker.onerror=()=>finish(Error('No se pudo verificar el reporte.'));
+        worker.onmessage=({data})=>data.error?finish(Error(data.error)):finish(null,data.result);
+        worker.postMessage({rows,from,to});
+      }catch(error){finish(error);}
+    });
+    if(!checked?.ok)throw Error('Los 11 importes no coinciden. No se modificó el presupuesto.');
+    const result=parseExcelSicoin(rows);
+    const mapped=FIELDS.map(k=>Math.round(result.grandTotal[k]*100));mapped.splice(7,0,checked.sum[7]);
+    if(result.period?.periodStart!==from||result.period?.periodEnd!==to||!result.programas.length||!mapped.every((v,i)=>v===checked.official[i]))throw Error('El lector del presupuesto no coincide con el verificador.');
+    result.validation={ok:true,partial:false,maxDiff:0,diffs:{},officialTotal:{},computedTotal:result.grandTotal};
+    FIELDS.forEach((key,i)=>{result.validation.diffs[key]=0;result.validation.officialTotal[key]=checked.official[i<7?i:i+1]/100;});
+    const expected=flattenPrograms(result.programas,to,from,currentMemberName());
+    if(!expected.length)throw Error('No hay obras para guardar.');
+    async function readCut(){
+      let saved=[];
+      for(let offset=0;offset<200000;offset+=1000){
+        const r=await supabaseClient.from(TABLE).select('*').eq('period_end',to).order('id',{ascending:true}).range(offset,offset+999);
+        if(r.error||!Array.isArray(r.data))throw Error('No se pudo comprobar el corte en el presupuesto.');
+        saved=saved.concat(r.data);if(r.data.length<1000)return saved;
+      }throw Error('El corte supera el límite de comprobación.');
+    }
+    const signature=row=>JSON.stringify([row.period_start,row.period_end,...['programa','subprograma','proyecto','actividad','obra'].flatMap(k=>[String(row[k+'_code']??''),String(row[k+'_name']??'')]),...FIELDS.map(k=>Math.round(Number(row[FIELD_MAP[k]])*100))]);
+    const expectedSignatures=expected.map(signature).sort();
+    const matches=saved=>saved.length===expected.length&&saved.map(signature).sort().every((value,i)=>value===expectedSignatures[i]);
+    let saved=await readCut();const duplicate=saved.length>0;
+    if(duplicate&&!matches(saved))throw Error('Ya existe un corte para esa fecha con datos diferentes. Se conservó sin reemplazarlo.');
+    if(!duplicate){
+      const write=await supabaseClient.from(TABLE).insert(expected).select('id');
+      if(write.error)throw Error('No se confirmó el guardado del presupuesto. Reintentá la comprobación; no vuelvas a generar el Excel.');
+      saved=await readCut();
+      if(!matches(saved))throw Error('Falta confirmar el corte completo en el presupuesto. No vuelvas a generar el Excel.');
+    }
+    let metaOK=!!V4.metaOk;
+    if(metaOK&&!duplicate)try{await upsertMeta(buildMeta(result,to,currentMemberName()));}catch{metaOK=false;}
+    setYearFor(to);state.snapshots=await loadPeriods([to]);state.selectedPeriod=to;render();
+    if(!state.snapshots.some(x=>x.periodEnd===to))throw Error('Corte guardado; falta recargar el tablero. Reintentá la comprobación.');
+    return {ok:true,duplicate,period:to,metaOK};
+  }
+
   /* SICOIN iPhone transfer: original XLS, exact source window, no credentials. */
   (function bindSicoinTransfer(){
     const tokenMatch=location.hash.match(/^#sicoin-import=([a-f0-9]{32})$/);
@@ -4860,7 +4933,7 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
     notice.style.cssText='position:relative;z-index:950;padding:16px;margin:12px;border:2px solid #1b5594;border-radius:12px;background:#edf5ff;color:#123;font:16px/1.5 system-ui';
     document.querySelector('.main').prepend(notice);
     notice.textContent='Conectando con SICOIN en Safari…';
-    let receiving=false, accepted=false, failed=false, bridgeResult=null, saveStarted=false;
+    let receiving=false, accepted=false, failed=false, bridgeResult=null, bridgeReport=null, archiveId=null, saveStarted=false;
     const reply=(type,extra={})=>source.postMessage({type,token,...extra},origin);
     const fail=message=>{failed=true;notice.textContent=message;reply('sicoin-result',{ok:false,message});};
     const dateOK=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!Number.isNaN(Date.parse(x+'T12:00:00Z'))&&new Date(x+'T12:00:00Z').toISOString().slice(0,10)===x;
@@ -4935,16 +5008,15 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
         if(!dateOK(from)||!dateOK(to)||!from.endsWith('-01-01')||from>to||from.slice(0,4)!==to.slice(0,4))throw Error('Las fechas del corte anual no son válidas.');
         const checked=await strictCheck(msg.bytes,from,to);
         if(!checked.ok)throw Error('Hay diferencias en los 11 importes. No se guardó nada.');
-        if(await exists(to)){
-          accepted=true;
-          notice.textContent='XLS recibido y verificado: los 11 importes coinciden. El corte del '+fmtDate(to)+' ya existe; no se reemplazó ni se guardó otra copia.';
-          reply('sicoin-result',{ok:true,duplicate:true,message:notice.textContent});return;
-        }
         result=result||readTransferredReport(msg.bytes);
         const mapped=FIELDS.map(k=>Math.round(result.grandTotal[k]*100));mapped.splice(7,0,checked.sum[7]);
         if(result.period?.periodStart!==from||result.period?.periodEnd!==to||!result.programas.length||!mapped.every((v,i)=>v===checked.official[i]))throw Error('La vista previa no coincide con el verificador. No se guardó nada.');
         result.validation={ok:true,partial:false,maxDiff:0,diffs:{},officialTotal:{},computedTotal:result.grandTotal};
         FIELDS.forEach((key,i)=>{result.validation.diffs[key]=0;result.validation.officialTotal[key]=checked.official[i<7?i:i+1]/100;});
+        if(!window.TotoReports)throw Error('No se cargó el Centro de reportes. Recargá la aplicación.');
+        const wb=XLSX.read(new Uint8Array(msg.bytes),{type:'array',cellFormula:false,cellHTML:false,cellText:true});
+        const sheets=TotoReports.normalizeSheets(wb.SheetNames.map(name=>({name,rows:XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,range:0,raw:false,defval:'',blankrows:true})})));
+        bridgeReport={type:'Egresos',name:'Egresos_'+to+'.xls',from,date:to,sheets,confirmed:true,municipality:'12100801',source:'sicoin-session',check:TotoReports.inspect(sheets,'Egresos',{from,to})};
         bridgeResult=result;accepted=true;
         document.querySelector('.view-tab[data-view="carga"]').click();
         renderXlsxResult(result);
@@ -4965,28 +5037,21 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
     });
     // Both automatic and manual transfers use insertion only, never replacement.
     async function saveTransferredCut(){
-      if(!bridgeResult||lastXlsxParseResult!==bridgeResult||saveStarted)return {ok:false};
-      saveStarted=true;
-      const button=document.getElementById('btnSaveXlsx');button.disabled=true;
-      const result=bridgeResult,pe=result.period.periodEnd,ps=result.period.periodStart;
+      if(!bridgeResult||!bridgeReport||lastXlsxParseResult!==bridgeResult||saveStarted)return {ok:false};
+      saveStarted=true;const button=document.getElementById('btnSaveXlsx');button.disabled=true;
       try{
-        if(await exists(pe)){
-          notice.textContent='El corte del '+fmtDate(pe)+' ya está guardado. No se reemplazó.';
-          return {ok:true,duplicate:true};
+        if(!archiveId){
+          notice.textContent='Guardando el reporte en Neon…';
+          const saved=await window.reportsRequest('save',{requestId:token,document:bridgeReport});
+          if(saved.stored!==true||!saved.id)throw Error('No se confirmó el archivo del reporte.');archiveId=saved.id;
         }
-        const rows=flattenPrograms(result.programas,pe,ps,currentMemberName());
-        if(!rows.length)throw Error('No hay obras para guardar.');
-        notice.textContent='Guardando el corte nuevo. No cierres esta pestaña…';
-        const saved=await supabaseClient.from(TABLE).insert(rows).select('id');
-        if(saved.error)throw Error('No se confirmó el guardado. Revisá el tablero antes de intentar otra carga.');
-        let metaOK=!!V4.metaOk;if(metaOK)try{await upsertMeta(buildMeta(result,pe,currentMemberName()));}catch{metaOK=false;}
-        setYearFor(pe);state.snapshots=await loadPeriods([pe]);state.selectedPeriod=pe;render();
-        const savedCut=state.snapshots.find(x=>x.periodEnd===pe);
-        if(!savedCut||savedCut.rows.length!==rows.length||!FIELDS.every(k=>Math.round(savedCut.rows.reduce((n,r)=>n+Number(r[FIELD_MAP[k]]||0),0)*100)===Math.round(result.grandTotal[k]*100)))throw Error('La respuesta de guardado llegó, pero falta confirmar el corte en el tablero. No repitas la carga.');
-        notice.textContent='Presupuesto actualizado al '+fmtDate(pe)+'. Corte guardado y comprobado en el tablero.'+(metaOK?'':' No se pudo guardar la ficha de validación.');
+        notice.textContent='Reporte guardado. Actualizando y comprobando el presupuesto principal…';
+        const result=await window.syncEgresosBudget(bridgeReport);
+        notice.textContent='Reporte guardado en Neon · consulta '+archiveId+'. Presupuesto principal actualizado y comprobado al '+fmtDate(bridgeReport.date)+'.'+(result.duplicate?' El corte ya coincidía; no se duplicó.':'');
         document.querySelector('.view-tab[data-view="resumen"]')?.click();
-        return {ok:true,saved:true};
-      }catch(err){notice.textContent=err.message;return {ok:false};}
+        return {ok:true,saved:true,duplicate:result.duplicate};
+      }catch(error){notice.textContent=(archiveId?'Reporte guardado. Presupuesto pendiente: ':'Guardado pendiente: ')+error.message;return {ok:false};}
+      finally{saveStarted=false;button.disabled=false;}
     }
     document.getElementById('btnSaveXlsx').addEventListener('click',async e=>{
       if(!bridgeResult||lastXlsxParseResult!==bridgeResult)return;
@@ -5239,7 +5304,7 @@ $('File').onchange=async()=>{
 })();
 </script>
 <script src="accounts-neon.js?v=1.2.0"></script>
-<script src="reports-center.js?v=2.2.5"></script>
+<script src="reports-center.js?v=2.3.1"></script>
 </body>
 </html>
 
