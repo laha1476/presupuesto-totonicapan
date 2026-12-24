@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.3.0
+// @version      2.3.2
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -33,7 +33,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.3.0</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.3.2</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -84,7 +84,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'2.3.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'2.3.2',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -425,7 +425,7 @@ function accountsOpenError(previousDocuments){
 }
 async function openSelected(){
  verify();const p=currentProfile(),u=new URL(p.entry,location.origin);
- try{return profileDocument(p)}catch{}
+ let previousIncome=null;try{const loaded=profileDocument(p);if(p.kind!=='dynamic'||!dynamicPreparationBlocked)return loaded;previousIncome=loaded;}catch{}
  if(p.kind==='accounts'&&docs().some(d=>documentID(d)==='00814267'&&d.getElementById('DataGrid1')))return;
  const menu=docs().find(d=>/\/menu\/frmmenu.aspx$/i.test(d.location.pathname));
  const matches=menu?[...menu.querySelectorAll('a[id^="itemTextLink"]')].filter(a=>{
@@ -447,8 +447,9 @@ async function openSelected(){
  }
  await until(()=>{
   if(previousDocuments)accountsOpenError(previousDocuments);
-  try{if(p.kind==='accounts')return docs().find(d=>documentID(d)==='00814267'&&d.getElementById('DataGrid1'));return profileDocument(p)}catch{return null}
+  try{if(previousIncome&&profileDocument(p)===previousIncome)return null;if(p.kind==='accounts')return docs().find(d=>documentID(d)==='00814267'&&d.getElementById('DataGrid1'));return profileDocument(p)}catch{return null}
  },p.kind==='accounts'?'SICOIN no abrió la tabla de tesorería. '+accountsMenuHint:'La ruta se abrió, pero no confirmó su carga. Revisá la sesión y la pantalla antes de continuar.');
+ if(p.kind==='dynamic')dynamicPreparationBlocked=false;
  status.textContent=p.kind==='accounts'?'Cuenta de tesorería abierta. Tocá Abrir cuentas escriturales.':p.kind==='pending'?'Lista de expedientes abierta. Elegí el expediente o exportá la lista completa.':p.name+' abierto. Revisá las fechas del panel y tocá '+p.prepare+'.';
 }
 function setField(d,id,value){
@@ -514,7 +515,9 @@ async function refreshDynamicRows(){
  toolbar(old,'Consultar todos los Registros').click();
  await until(()=>{const next=docs().find(d=>documentID(d)==='00818215');return next&&next!==old&&(!next.readyState||next.readyState==='complete')&&next.getElementById('DataGrid1')},'No se actualizó la tabla de filtros. No se volvió a grabar ningún filtro.');
 }
+let dynamicPreparationBlocked=false;
 async function prepareDynamic(p,r){
+ if(dynamicPreparationBlocked)throw Error('La preparación anterior quedó pendiente. Reabrí Ingresos desde Abrir ruta antes de intentar nuevamente; no se repetirán filtros.');
  status.textContent='Esperando la tabla de filtros de Ingresos…';
  const state=await until(()=>{
   const frames=docs();
@@ -528,6 +531,7 @@ async function prepareDynamic(p,r){
  const existing=dynamicRows();
  if(!dynamicPrefix(r))throw Error('Ingresos tiene filtros diferentes o duplicados. Reabrí el reporte desde Menú de Opciones para empezar limpio. No se borraron ni duplicaron filtros.');
  const stages=[['Fecha Inicial','>=',toDMY(r.from),'Y','txtFecha'],['Fecha Final','<=',toDMY(r.to),'Y','txtFecha'],['CLASE (00)','<=','15','','txtDescriptiva']];
+ dynamicPreparationBlocked=true;
  for(let i=existing.length;i<stages.length;i++){
   let d=profileDocument(p);const [field,op,value,logical,target]=stages[i];
   status.textContent='Preparando filtro '+(i+1)+' de 3: '+field+'…';
@@ -538,17 +542,23 @@ async function prepareDynamic(p,r){
   const save=d.getElementById('btnGrabar');if(!save||save.disabled||save.type!=='button')throw Error('No encontré Grabar filtro disponible.');
   save.click();
   await until(()=>{try{const next=profileDocument(p);return next!==d&&(!next.readyState||next.readyState==='complete')&&next.getElementById('btnGrabar')}catch{return false}},'SICOIN no confirmó el regreso del editor. No se repitió Grabar.');
-  await refreshDynamicRows();
-  await until(()=>{try{return dynamicRows().length===i+1&&dynamicPrefix(r)}catch{return false}},'No se confirmó '+field+'. No se repetirá automáticamente. Revisá la tabla y tocá Preparar para continuar.');
-  // The filter grid and editor are separate frames. Reacquire both after saving.
-  await until(()=>{try{const next=profileDocument(p);return (!next.readyState||next.readyState==='complete')&&next.getElementById('btnGrabar')&&!next.getElementById('btnGrabar').disabled}catch{return false}},'La tabla confirmó el filtro, pero el formulario sigue cargando. Tocá Preparar para continuar.');
+  // Wait only for the upper editor. The lower list may remain stale until all filters are saved.
+  await until(()=>{try{const next=profileDocument(p);return (!next.readyState||next.readyState==='complete')&&next.getElementById('btnGrabar')&&!next.getElementById('btnGrabar').disabled}catch{return false}},'El editor sigue cargando. No se repitió Grabar.');
  }
  for(const [id,label] of dynamicGroups){
   selectText(profileDocument(p),id,label);
   await until(()=>{try{return normal(profileDocument(p).getElementById(id)?.selectedOptions[0]?.text)===normal(label)}catch{return false}},'No se confirmó la agrupación '+label+'.');
  }
  const d=profileDocument(p);requireExcel(d);
+ // Refresh the lower list at most once, after all filters and groups; skip if already current.
+ let complete=false;try{complete=dynamicMatches(r)}catch{}
+ if(!complete){
+  status.textContent='Filtros cargados. Verificando la lista una sola vez…';
+  await refreshDynamicRows();
+  await until(()=>{try{return dynamicMatches(r)}catch{return false}},'No se confirmaron los tres filtros al final. No se generó el reporte ni se repitió Grabar.');
+ }
  if(!dynamicMatches(r)||!dynamicGroupsMatch(d))throw Error('La preparación quedó incompleta. Revisá filtros y agrupaciones; no se generó el reporte.');
+ dynamicPreparationBlocked=false;
 }
 async function prepareSelected(confirmed=false){
  verify();const p=currentProfile();
