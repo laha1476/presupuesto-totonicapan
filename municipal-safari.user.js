@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.1.0
+// @version      2.2.0
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -33,7 +33,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.1</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.2</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -84,7 +84,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'2.1.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'2.2.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -647,13 +647,15 @@ window.addEventListener('message',event=>{
  if(event.origin!==appOrigin||event.source!==window.opener||data?.type!=='toto-report-request'||!/^[a-f0-9]{32}$/.test(data.token||''))return;
  if(actionBusy||transferBusy)return;
  const index=profiles.findIndex(p=>p.name===data.reportType);if(index<0)return;
+ if(data.automatic===true){try{verify()}catch{event.source.postMessage({type:'toto-report-stage',token:data.token,message:'Esperando una sesión de Totonicapán y el ejercicio actual. Iniciá sesión en SICOIN.'},appOrigin);return;}}
  if(appRequest?.token===data.token){replyReport('toto-report-ready');return;}
  const previous=[rangeFrom.value,rangeTo.value];rangeFrom.value=data.from;rangeTo.value=data.to;
  try{range()}catch{[rangeFrom.value,rangeTo.value]=previous;return;}
- appRequest={source:event.source,token:data.token,reportType:data.reportType,from:data.from,to:data.to};
+ appRequest={source:event.source,token:data.token,reportType:data.reportType,from:data.from,to:data.to,automatic:data.automatic===true};
  sel.selectedIndex=index;updateActions();updateReportButton.hidden=false;updateReportButton.textContent='Actualizar '+data.reportType+' y enviar';
  status.textContent='Solicitud de la aplicación: '+data.reportType+'. Tocá Actualizar para preparar, generar y trasladar el reporte sin guardarlo en Descargas.';
  replyReport('toto-report-ready');
+ if(appRequest.automatic)queueMicrotask(()=>runAction(updateRequestedReport));
 });
 function parameterPrintURL(p,d,button,form){
  if(p.kind!=='parameters'||!['00816290','00816414','00815432'].includes(p.reportID)||documentID(d)!==p.reportID)throw Error('Reporte de parámetros no reconocido.');
@@ -709,7 +711,7 @@ async function updateRequestedReport(){
  if(p.name!==request.reportType)throw Error('El reporte seleccionado cambió. Volvé a solicitarlo desde la aplicación.');
  if(rangeFrom.value!==request.from||rangeTo.value!==request.to)throw Error('Las fechas cambiaron. Solicitá el reporte nuevamente desde la aplicación.');
  if(['accounts','pending'].includes(p.kind)&&request.to!==currentDay())throw Error('Esta consulta muestra el estado actual. Seleccioná la fecha de hoy en la aplicación.');
- if(!confirm('¿Preparar y enviar '+p.name+' a tu aplicación? Se generará una vez y no se guardará un archivo en Descargas.'))return;
+ if(!request.automatic&&!confirm('¿Preparar y enviar '+p.name+' a tu aplicación? Se generará una vez y no se guardará un archivo en Descargas.'))return;
  try{
   verify();replyReport('toto-report-stage',{message:'Abriendo '+p.name+' en SICOIN…'});
   try{profileDocument(p)}catch{await openSelected()}
@@ -728,7 +730,7 @@ async function updateRequestedReport(){
    const timer=setTimeout(()=>{window.removeEventListener('message',listener);reject(Error('El archivo se envió, pero no se confirmó su recepción. Volvé a la aplicación antes de generar otra vez.'));},60000);
    window.addEventListener('message',listener);
   });
-  replyReport('toto-report-file',{bytes,extension,reportType:p.name,to:request.to});
+  replyReport('toto-report-file',{bytes,extension,reportType:p.name,to:request.to,municipality:'12100801'});
   const result=await received;status.textContent=result.message;if(!result.ok)throw Error(result.message);
  }catch(error){replyReport('toto-report-stage',{message:error.message,stopped:true});throw error;}
 }

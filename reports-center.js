@@ -33,10 +33,12 @@ function inspect(sheets,type,expected){
  else if(t.includes('ampliaciones')&&t.includes('disminuciones'))found.push('Ampliaciones');
  else if(t.includes('egresos consolidado'))found.push('Egresos');
  else if(t.includes('egresos')&&t.includes('ejercicio'))found.push('Egresos del ejercicio');
+ else if(t.includes('r00815432'))found.push('Ingresos del ejercicio');
+ else if(t.includes('reporte dinamico')&&t.includes('ingresos'))found.push('Ingresos');
  else if(t.includes('ingresos'))found.push('Ingresos','Ingresos del ejercicio');
  else if(/\b(pendiente|solicitado)\b/.test(t))found.push('Pendientes');
  if(found.length&&!found.includes(type))throw Error('El contenido parece corresponder a '+found.join(' / ')+'. Cambiá el tipo de reporte.');
- const periods=[...t.matchAll(/periodo\s+del\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{4})\s+al\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{4})/g)].map(m=>({from:m[1],to:m[2]}));
+ const periods=[...t.matchAll(/(?:periodo\s+del|fecha\s+de)\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{4})\s+al\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{4})/g)].map(m=>({from:m[1],to:m[2]}));
  const iso=d=>{const [day,month,year]=d.split('/');return year+'-'+month.padStart(2,'0')+'-'+day.padStart(2,'0')};
  if(expected&&periods.some(p=>iso(p.from)!==expected.from||iso(p.to)!==expected.to))throw Error('El período del archivo no coincide con el solicitado. No se aceptó como actualización.');
  const warnings=[];
@@ -47,7 +49,52 @@ function inspect(sheets,type,expected){
  return {warnings,dates,periods,entity:ids.includes('12100801')||t.includes('municipalidad de totonicapan'),rows:sheets.reduce((n,s)=>n+s.rows.length,0)};
 }
 function filtered(sheet,q){q=norm(q);return sheet.rows.filter(r=>!q||norm(r.values.join(' ')).includes(q));}
+// Dedicated layout for SICOIN report R00815432; unknown structures keep the documentary renderer.
+function incomeLayout(report,q){
+ if(report.type!=='Ingresos del ejercicio'||report.sheets.length!==1)return null;
+ const sheet=report.sheets[0],header=norm(sheet.rows.slice(0,20).map(r=>r.values.join(' ')).join(' '));
+ if(!header.includes('r00815432.rpt')||!header.includes('ejecucion presupuestaria de ingresos'))return null;
+ const money=/^-?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}$/;
+ const account=/^\d{2}(?:\.\d{2}){4}\.?$/;
+ const records=[];let started=false;
+ for(const r of sheet.rows){
+  const cells=r.values.map(v=>v.trim()).filter(Boolean),code=cells.find(v=>account.test(v)),total=cells.some(v=>/^total\s*:?$/i.test(v));
+  if(!code&&!total){if(started)return null;continue;}
+  started=true;
+  const amounts=cells.filter(v=>money.test(v)),source=cells.find(v=>/^\d{2}-\d{4}-\d{4}$/.test(v))||'';
+  const names=cells.filter(v=>v!==code&&v!==source&&!money.test(v));
+  if(amounts.length!==7||names.length!==1)return null;
+  records.push({number:r.number,code:code||'',name:names[0],source,amounts,total});
+ }
+ if(!records.length||records.filter(r=>r.total).length!==1)return null;
+ const period=header.match(/fecha de\s*:?\s*(\d{2}\/\d{2}\/\d{4})\s+al\s*:?\s*(\d{2}\/\d{2}\/\d{4})/);
+ const picked=records.filter(r=>!q||norm([r.code,r.name,r.source,...r.amounts].join(' ')).includes(norm(q)));
+ if(!picked.length)throw Error('No hay filas que coincidan con la búsqueda.');
+ return {rows:picked,total:records.find(r=>r.total),period:period?period[1]+' al '+period[2]:'Consulta: '+report.date,filtered:!!q};
+}
+function buildIncomePDF(Ctor,report,layout,q){
+ const doc=new Ctor({orientation:'landscape',unit:'mm',format:'a4'}),navy=[21,44,73],blue=[25,83,145];
+ if(typeof doc.autoTable!=='function')throw Error('No se cargó el generador de tablas PDF.');
+ doc.setProperties({title:'Ejecución presupuestaria de ingresos - Totonicapán',subject:'Presentación del reporte SICOIN R00815432'});
+ doc.setFillColor(...navy);doc.rect(0,0,297,34,'F');doc.setTextColor(255);doc.setFont('helvetica','bold');doc.setFontSize(10);doc.text('MUNICIPALIDAD DE TOTONICAPÁN',12,11);
+ doc.setFontSize(19);doc.text('Ejecución presupuestaria de ingresos',12,22);doc.setFont('helvetica','normal');doc.setFontSize(9);doc.text(layout.period+'  |  Cifras en quetzales',12,29);
+ const cards=[['PRESUPUESTO VIGENTE',layout.total.amounts[3]],['EJECUTADO / PERCIBIDO',layout.total.amounts[4]],['SALDO POR EJECUTAR',layout.total.amounts[6]]];
+ cards.forEach(([label,value],i)=>{const x=12+i*92;doc.setFillColor(237,243,249);doc.roundedRect(x,40,88,22,2,2,'F');doc.setTextColor(...blue);doc.setFontSize(8);doc.text(label,x+4,47);doc.setFont('helvetica','bold');doc.setFontSize(15);doc.setTextColor(...navy);doc.text('Q '+value,x+4,57);doc.setFont('helvetica','normal');});
+ doc.setTextColor(70);doc.setFontSize(8);doc.text('Totales del reporte original. Las cuentas incluyen niveles jerárquicos; no se sumaron sus subtotales.',12,68);
+ const note=layout.filtered?'Filtro: '+q+' | Los indicadores superiores conservan el total del reporte completo.':'Detalle completo por cuenta y fuente de financiamiento';
+ const notes=doc.splitTextToSize(note,272);doc.text(notes,12,74);
+ const widths=[24,55,22,25,19,25,26,26,24,27];
+ const body=layout.rows.map(r=>[r.code,r.total?'TOTAL DEL REPORTE':r.name,r.source,...r.amounts]);
+ doc.autoTable({startY:78+(notes.length-1)*4,margin:{top:22,left:12,right:12,bottom:16},tableWidth:273,showHead:'everyPage',rowPageBreak:'avoid',theme:'plain',styles:{font:'helvetica',fontSize:7.3,cellPadding:1.8,overflow:'linebreak',textColor:navy,lineWidth:0.1,lineColor:[222,229,236]},headStyles:{fillColor:navy,textColor:255,fontStyle:'bold',fontSize:7.2,valign:'middle'},alternateRowStyles:{fillColor:[248,250,252]},columnStyles:Object.fromEntries(widths.map((w,i)=>[i,{cellWidth:w,halign:i>=3?'right':'left'}])),head:[['Cuenta','Concepto','Fuente','Asignado','Saldo caja','Modificaciones','Vigente','Ejecutado /\npercibido','Alzas','Saldo por\nejecutar']],body,
+ didParseCell(data){if(data.section!=='body')return;const row=layout.rows[data.row.index];if(row.total){data.cell.styles.fillColor=navy;data.cell.styles.textColor=255;data.cell.styles.fontStyle='bold';}else if(!row.source){data.cell.styles.fillColor=[230,239,248];data.cell.styles.fontStyle='bold';}},
+ didDrawPage(){const p=doc.getNumberOfPages();if(p>1){doc.setTextColor(...navy);doc.setFont('helvetica','bold');doc.setFontSize(10);doc.text('Totonicapán | Ejecución presupuestaria de ingresos',12,11);doc.setFont('helvetica','normal');doc.setFontSize(8);doc.text(layout.period+' | Quetzales',12,17);}}
+ });
+ const n=doc.getNumberOfPages();for(let p=1;p<=n;p++){doc.setPage(p);doc.setDrawColor(210);doc.line(12,197,285,197);doc.setFont('helvetica','normal');doc.setFontSize(7);doc.setTextColor(90);doc.text('Fuente: SICOIN GL · R00815432 · 12100801 | Presentación de consulta, no sustituye el reporte oficial.',12,202);doc.text(p+' / '+n,285,202,{align:'right'});}
+ return doc;
+}
+
 function buildPDF(Ctor,report,q){
+ const income=incomeLayout(report,q);if(income)return buildIncomePDF(Ctor,report,income,q);
  const selected=report.sheets.map(s=>({...s,rows:filtered(s,q)})).filter(s=>s.rows.length);
  if(!selected.length)throw Error('No hay filas que coincidan con la búsqueda.');
  const doc=new Ctor({orientation:'landscape',unit:'mm',format:'a4'});
@@ -73,9 +120,9 @@ function buildPDF(Ctor,report,q){
 }
 function mount(){
  const box=document.getElementById('viewReportes');if(!box)return;
- box.innerHTML=`<div class="rp-box"><h2>Centro de reportes SICOIN</h2><p>Cargá el Excel o CSV, revisá todas sus hojas y generá un PDF. Para comprobar cálculos de egresos y cuentas, usá también sus lectores especializados.</p><div class="rp-flex"><label>Reporte<select id="rpType">${TYPES.map(t=>'<option>'+t+'</option>').join('')}</select></label><label>Fecha de consulta<input id="rpDate" type="date"></label><label>Archivo original (.xls, .xlsx o .csv)<input id="rpFile" type="file" accept=".xls,.xlsx,.csv"></label></div><p><button id="rpUpdate" class="btn">Actualizar desde SICOIN</button></p><p id="rpProgress" role="status">Abre SICOIN para preparar el reporte seleccionado y recibirlo aquí sin elegir un archivo.</p><p><button id="rpSpecial" class="btn secondary">Abrir lector especializado</button></p><label><input id="rpConfirm" type="checkbox"> Confirmo que el archivo es de Totonicapán y revisé el tipo de reporte y la fecha de consulta.</label><p id="rpMessage" role="status">Elegí el tipo de reporte y cargá su archivo. No se cambian los cortes de presupuesto.</p><button id="rpSave" class="btn secondary" disabled>Guardar consulta en este dispositivo</button><p class="rp-note">Este archivo se guarda en este navegador. Este centro de reportes aún no sincroniza estos archivos con Neon. Los lectores de egresos y CODEDE conservan sus opciones de guardado existentes.</p></div><div class="rp-box"><h3>Consultas guardadas en este dispositivo</h3><select id="rpHistory" aria-label="Consulta guardada"><option value="">Seleccionar consulta</option></select><button id="rpLoad" class="btn secondary">Abrir consulta</button></div><div id="rpPreview" class="rp-box" hidden><h3 id="rpTitle"></h3><p id="rpChecks"></p><div class="rp-flex"><label>Hoja<select id="rpSheet"></select></label><label>Buscar en todas las columnas<input id="rpSearch" type="search" placeholder="Proyecto, cuenta, expediente…"></label></div><p id="rpCount"></p><button id="rpPdf" class="btn">Generar informe PDF</button><p class="rp-note">El PDF incluye todas las hojas y todas las filas que coinciden con la búsqueda. Se omiten espacios vacíos y se conservan las letras de columna y números de fila para cotejarlo con Excel. Los totales del archivo se conservan como texto: no se recalculan ni se certifican.</p><div class="rp-table"><table><thead id="rpHead"></thead><tbody id="rpRows"></tbody></table></div><p><button id="rpPrev" class="btn secondary">Anterior</button> <span id="rpPage"></span> <button id="rpNext" class="btn secondary">Siguiente</button></p></div>`;
+ box.innerHTML=`<div class="rp-box"><h2>Centro de reportes SICOIN</h2><p>Elegí el reporte y las fechas y tocá Actualizar. El proceso recibe el archivo, verifica sus encabezados y solicita guardarlo en Neon. Solo se muestra Guardado cuando la base lo confirma.</p><div class="rp-flex"><label>Reporte<select id="rpType">${TYPES.map(t=>'<option>'+t+'</option>').join('')}</select></label><label>Desde<input id="rpFrom" type="date"></label><label>Hasta / fecha de consulta<input id="rpDate" type="date"></label><label>Archivo original (.xls, .xlsx o .csv)<input id="rpFile" type="file" accept=".xls,.xlsx,.csv"></label></div><p><button id="rpUpdate" class="btn">Actualizar y guardar en Neon</button></p><p id="rpProgress" role="status">Abre SICOIN para preparar el reporte seleccionado y recibirlo aquí sin elegir un archivo.</p><p><button id="rpCloudRetry" class="btn" hidden>Reintentar guardar en Neon</button><button id="rpCloudRefresh" class="btn secondary">Ver reportes guardados en Neon</button></p><select id="rpCloudHistory" aria-label="Reporte en Neon"><option value="">Seleccionar reporte guardado</option></select><button id="rpCloudLoad" class="btn secondary">Abrir desde Neon</button><p><button id="rpSpecial" class="btn secondary">Abrir lector especializado</button></p><label><input id="rpConfirm" type="checkbox"> Confirmo que el archivo es de Totonicapán y revisé el tipo de reporte y la fecha de consulta.</label><p id="rpMessage" role="status">Elegí el tipo de reporte y cargá su archivo. No se cambian los cortes de presupuesto.</p><button id="rpSave" class="btn secondary" disabled>Guardar consulta en este dispositivo</button><p class="rp-note">Este archivo se guarda en este navegador. La actualización automática necesita el servicio de reportes en Neon habilitado. Solo se confirma guardado después de recibir su comprobante. Los lectores de egresos y CODEDE conservan sus opciones de guardado existentes.</p></div><div class="rp-box"><h3>Consultas guardadas en este dispositivo</h3><select id="rpHistory" aria-label="Consulta guardada"><option value="">Seleccionar consulta</option></select><button id="rpLoad" class="btn secondary">Abrir consulta</button></div><div id="rpPreview" class="rp-box" hidden><h3 id="rpTitle"></h3><p id="rpChecks"></p><div class="rp-flex"><label>Hoja<select id="rpSheet"></select></label><label>Buscar en todas las columnas<input id="rpSearch" type="search" placeholder="Proyecto, cuenta, expediente…"></label></div><p id="rpCount"></p><button id="rpPdf" class="btn">Generar informe PDF</button><p class="rp-note">El PDF incluye todas las hojas y todas las filas que coinciden con la búsqueda. Se omiten espacios vacíos y se conservan las letras de columna y números de fila para cotejarlo con Excel. Los totales del archivo se conservan como texto: no se recalculan ni se certifican.</p><div class="rp-table"><table><thead id="rpHead"></thead><tbody id="rpRows"></tbody></table></div><p><button id="rpPrev" class="btn secondary">Anterior</button> <span id="rpPage"></span> <button id="rpNext" class="btn secondary">Siguiente</button></p></div>`;
  const $=id=>document.getElementById('rp'+id);let report=null,page=0,reading=0,dirty=false;
- const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());$('Date').value=today();
+ const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());$('Date').value=today();$('From').value=today().slice(0,4)+'-01-01';
  const message=(s,error=false)=>{$('Message').textContent=s;$('Message').classList.toggle('rp-error',error);};
  function meta(){if(report){report.type=$('Type').value;report.date=$('Date').value;report.confirmed=$('Confirm').checked;}}
  function render(){
@@ -105,24 +152,44 @@ function mount(){
   }catch(e){if(token===reading){report=null;dirty=false;render();message(e.message+' No se cargó ni se guardó el archivo.',true);}}
  }
  $('File').onchange=()=>{disconnect();return loadFile($('File').files[0]);};
- let connection=null;
- function disconnect(){if(connection){clearInterval(connection.timer);clearTimeout(connection.timeout);window.removeEventListener('message',connection.listener);connection=null;}$('Update').disabled=false;}
- $('Update').onclick=()=>{
-  disconnect();
-  const type=$('Type').value,to=$('Date').value;
+ let pendingCloud=null,cloudBusy=false;
+ async function saveCloud(){
+  if(!pendingCloud||cloudBusy)return false;
+  const saving=pendingCloud;
+  cloudBusy=true;$('CloudRetry').hidden=true;$('Progress').textContent='Reporte recibido. Guardando y comprobando en Neon…';
+  try{const r=await window.reportsRequest('save',saving);if(r.stored!==true||!r.id)throw Error('Neon no confirmó el guardado.');
+   $('Progress').textContent='Guardado en Neon · consulta '+r.id+'. Ya podés consultar el reporte e imprimir su PDF.';message($('Progress').textContent);if(pendingCloud===saving)pendingCloud=null;return true;
+  }catch(e){$('Progress').textContent='Reporte recibido, pero no guardado en Neon: '+e.message;message($('Progress').textContent,true);$('CloudRetry').hidden=false;return false;}
+  finally{cloudBusy=false;}
+ }
+ $('CloudRetry').onclick=saveCloud;
+ $('CloudRefresh').onclick=async()=>{try{const r=await window.reportsRequest('list');$('CloudHistory').innerHTML='<option value="">Seleccionar reporte guardado</option>'+r.reports.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.type+' · '+x.date)+'</option>').join('');message('Lista recuperada de Neon.');}catch(e){message(e.message,true)}};
+ $('CloudLoad').onclick=async()=>{const id=$('CloudHistory').value;if(!id)return;disconnect();const task=++reading;try{const r=await window.reportsRequest('get',{id});if(task!==reading)return;if(!r.consultation)throw Error('No se encontró el reporte.');const next=r.consultation.document;next.check=inspect(next.sheets,next.type,{from:next.from,to:next.date});display(next);message('Consulta recuperada de Neon.');}catch(e){message(e.message,true)}};
+ let connection=null,launch=0;
+ function disconnect(){launch++;if(connection){clearInterval(connection.timer);clearTimeout(connection.timeout);window.removeEventListener('message',connection.listener);connection=null;}$('Update').disabled=false;}
+ $('Update').onclick=async()=>{
+  if(pendingCloud||cloudBusy){message('Hay un reporte recibido pendiente de guardar. Tocá Reintentar guardar en Neon.',true);return;}
+  disconnect();const attempt=launch;
+  const type=$('Type').value,to=$('Date').value,from=['CODEDE','Pendientes'].includes(type)?to:$('From').value;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(to)||!Number.isFinite(Date.parse(to))||new Date(to).toISOString().slice(0,10)!==to||to>today()||to.slice(0,4)!==today().slice(0,4)){message('Elegí una fecha válida del ejercicio actual.',true);return;}
   if(['CODEDE','Pendientes'].includes(type)&&to!==today()){message('Esta consulta muestra el estado actual. Seleccioná la fecha de hoy.',true);return;}
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!Number.isFinite(Date.parse(from))||new Date(from).toISOString().slice(0,10)!==from||from>to||from.slice(0,4)!==to.slice(0,4)){message('Revisá la fecha inicial.',true);return;}
   const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
-  const child=window.open('https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx','_blank');
+  const child=window.open('about:blank','_blank');
   if(!child){message('Safari no abrió SICOIN. Permití la ventana y volvé a tocar Actualizar.',true);return;}
-  const request={type:'toto-report-request',token,reportType:type,from:to.slice(0,4)+'-01-01',to};
+  const request={type:'toto-report-request',token,reportType:type,from,to,automatic:true};
+  $('Update').disabled=true;
+  try{if(!window.reportsRequest)throw Error('El servicio de reportes todavía no está habilitado.');await window.reportsRequest('status');}
+  catch(e){child.close();$('Update').disabled=false;message(e.message+' No se solicitó ningún reporte a SICOIN.',true);return;}
+  if(attempt!==launch){child.close();return;}
+  child.location.href='https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx';
   const post=()=>child.postMessage(request,'https://sicoingl.minfin.gob.gt');
   const expired=()=>{disconnect();$('Progress').textContent='No se completó la recepción. Revisá la pestaña de SICOIN antes de volver a generar.';};
   let received=false;
   const listener=async event=>{
    if(connection?.token!==token||event.origin!=='https://sicoingl.minfin.gob.gt'||event.source!==child||event.data?.token!==token)return;
    const data=event.data;
-   if(data.type==='toto-report-ready'){clearInterval(connection.timer);clearTimeout(connection.timeout);connection.timeout=setTimeout(expired,600000);$('Progress').textContent='Conectado con SICOIN. En el panel azul tocá Actualizar '+type+' y enviar. Mantené SICOIN visible mientras termina.';return;}
+   if(data.type==='toto-report-ready'){clearInterval(connection.timer);clearTimeout(connection.timeout);connection.timeout=setTimeout(expired,600000);$('Progress').textContent='Conectado con SICOIN. Preparando '+type+' automáticamente. Mantené SICOIN visible mientras termina.';return;}
    if(data.type==='toto-report-stage'){$('Progress').textContent=String(data.message||'').slice(0,600);if(data.stopped)disconnect();return;}
    if(data.type!=='toto-report-file'||received)return;
    if(data.reportType!==type||data.to!==to||!(data.bytes instanceof ArrayBuffer)||!data.bytes.byteLength||data.bytes.byteLength>12000000||!['xls','csv'].includes(data.extension)){message('El reporte recibido no coincide o excede el tamaño permitido.',true);return;}
@@ -130,15 +197,21 @@ function mount(){
    const loaded=await loadFile({name:type.replace(/\s/g,'_')+'_'+to+'.'+data.extension,size:data.bytes.byteLength,arrayBuffer:async()=>data.bytes},{from:request.from,to:request.to});
    if(connection?.token!==token)return;
    const ok=loaded===true&&!!report&&!dirty;
-   child.postMessage({type:'toto-report-result',token,ok,message:ok?'Reporte recibido y abierto en la aplicación. Revisalo antes de guardar o generar PDF.':$('Message').textContent},'https://sicoingl.minfin.gob.gt');
-   $('Progress').textContent=ok?'Actualización recibida. La información está visible abajo; podés generar el PDF. Aún no se guardó en Neon.':'No se pudo cargar el reporte recibido.';
+   if(!ok){child.postMessage({type:'toto-report-result',token,ok:false,message:$('Message').textContent},'https://sicoingl.minfin.gob.gt');disconnect();return;}
+   if(data.municipality!=='12100801'){message('No se confirmó la entidad de la sesión SICOIN. El reporte no se guardó.',true);disconnect();return;}
+   report={...report,from:request.from,municipality:data.municipality,source:'sicoin-session'};
+   pendingCloud={requestId:token,document:JSON.parse(JSON.stringify(report))};
+   child.postMessage({type:'toto-report-received',token},'https://sicoingl.minfin.gob.gt');
+   const stored=await saveCloud();
+   child.postMessage({type:'toto-report-result',token,ok:stored,message:$('Progress').textContent},'https://sicoingl.minfin.gob.gt');
    disconnect();
   };
   window.addEventListener('message',listener);
-  connection={token,listener,timer:setInterval(post,1500),timeout:setTimeout(()=>{disconnect();$('Progress').textContent='SICOIN no confirmó conexión. Iniciá sesión y activá el script 2.1. Si estás usando el icono de inicio, probá abrir ambas páginas en Safari; esta conexión necesita mantenerlas comunicadas.';},45000)};
-  $('Update').disabled=true;$('Progress').textContent='Esperando conexión con SICOIN. Iniciá sesión si hace falta y activá el script 2.1 en esa pestaña.';post();
+  connection={token,listener,timer:setInterval(post,1500),timeout:setTimeout(()=>{disconnect();$('Progress').textContent='SICOIN no confirmó conexión. Iniciá sesión y activá el script 2.2. Si estás usando el icono de inicio, probá abrir ambas páginas en Safari; esta conexión necesita mantenerlas comunicadas.';},600000)};
+  $('Update').disabled=true;$('Progress').textContent='Esperando conexión con SICOIN. Iniciá sesión si hace falta y activá el script 2.2 en esa pestaña.';post();
  };
  $('Type').onchange=()=>{disconnect();reading++;report=null;$('File').value='';$('Confirm').checked=false;dirty=false;render();message('Tocá Actualizar desde SICOIN o seleccioná un archivo de '+$('Type').value+'.');};
+ $('From').onchange=()=>{disconnect();reading++;};
  $('Confirm').onchange=()=>{meta();render();};$('Date').onchange=()=>{disconnect();reading++;meta();render();};
  $('Sheet').onchange=$('Search').oninput=()=>{page=0;render();};$('Prev').onclick=()=>{page--;render();};$('Next').onclick=()=>{page++;render();};
  $('Special').onclick=()=>document.querySelector('.view-tab[data-view="'+($('Type').value==='CODEDE'?'cuentas':'carga')+'"]').click();
@@ -149,5 +222,5 @@ function mount(){
  function route(){if(!location.hash.startsWith('#reportes'))return;const params=new URLSearchParams(location.hash.split('?')[1]||'');const t=params.get('tipo');if(t&&TYPES.includes(t)&&t!==$('Type').value){$('Type').value=t;$('Type').dispatchEvent(new Event('change'));}document.querySelector('.view-tab[data-view="reportes"]').click();}
  document.querySelectorAll('.view-tab').forEach(t=>t.addEventListener('click',()=>document.body.classList.toggle('reports-view',t.dataset.view==='reportes')));window.addEventListener('hashchange',route);route();render();history().catch(()=>message('El historial local no está disponible. Podés cargar el archivo y generar el PDF sin guardarlo.',true));
 }
-return {TYPES,norm,columns,normalizeSheets,inspect,filtered,buildPDF,mount};
+return {TYPES,norm,columns,normalizeSheets,inspect,filtered,incomeLayout,buildPDF,mount};
 });
