@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.2.0
+// @version      2.2.1
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -33,7 +33,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.2</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.2.1</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -84,7 +84,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'2.2.0',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'2.2.1',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -505,7 +505,16 @@ async function refreshDynamicRows(){
  await until(()=>{const next=docs().find(d=>documentID(d)==='00818215');return next&&next!==old&&(!next.readyState||next.readyState==='complete')&&next.getElementById('DataGrid1')},'No se actualizó la tabla de filtros. No se volvió a grabar ningún filtro.');
 }
 async function prepareDynamic(p,r){
- await refreshDynamicRows();
+ status.textContent='Esperando la tabla de filtros de Ingresos…';
+ const state=await until(()=>{
+  const frames=docs();
+  const grid=frames.find(d=>documentID(d)==='00818215'&&d.getElementById('DataGrid1'));
+  if(grid)return 'ready';
+  if(frames.some(d=>/403\s*-\s*forbidden|access is denied/i.test(d.body?.innerText||'')))return 'denied';
+  return false;
+ },'SICOIN no cargó la tabla de filtros. Podés cargar el Excel descargado desde Reportes SICOIN.');
+ if(state==='denied')throw Error('SICOIN rechazó el panel de filtros (403). Podés cargar el Excel descargado desde Reportes SICOIN.');
+
  const existing=dynamicRows();
  if(!dynamicPrefix(r))throw Error('Ingresos tiene filtros diferentes o duplicados. Reabrí el reporte desde Menú de Opciones para empezar limpio. No se borraron ni duplicaron filtros.');
  const stages=[['Fecha Inicial','>=',toDMY(r.from),'Y','txtFecha'],['Fecha Final','<=',toDMY(r.to),'Y','txtFecha'],['CLASE (00)','<=','15','','txtDescriptiva']];
