@@ -33,13 +33,21 @@ function inspect(sheets,type,expected){
  else if(t.includes('ampliaciones')&&t.includes('disminuciones'))found.push('Ampliaciones');
  else if(t.includes('egresos consolidado'))found.push('Egresos');
  else if(t.includes('egresos')&&t.includes('ejercicio'))found.push('Egresos del ejercicio');
+ else if(t.includes('r00818216.rpt')&&t.includes('ejecucion presupuestaria de ingresos'))found.push('Ingresos');
  else if(t.includes('r00815432'))found.push('Ingresos del ejercicio');
  else if(t.includes('reporte dinamico')&&t.includes('ingresos'))found.push('Ingresos');
  else if(t.includes('ingresos'))found.push('Ingresos','Ingresos del ejercicio');
  else if(/\b(pendiente|solicitado)\b/.test(t))found.push('Pendientes');
  if(found.length&&!found.includes(type))throw Error('El contenido parece corresponder a '+found.join(' / ')+'. Cambiá el tipo de reporte.');
  const periods=[...t.matchAll(/(?:periodo\s+del|fecha\s+de)\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{4})\s+al\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{4})/g)].map(m=>({from:m[1],to:m[2]}));
- if(type==='Ingresos'&&!periods.length){
+ if(type==='Ingresos'&&t.includes('r00818216.rpt')){
+  for(const sheet of sheets)for(const row of sheet.rows.slice(-20)){
+   for(const cell of row.values){
+    const filters=norm(cell).match(/^fecha inicial\s*>=\s*(\d{1,2}\/\d{1,2}\/\d{4})\s+y\s+fecha final\s*<=\s*(\d{1,2}\/\d{1,2}\/\d{4})(?:\s+y\b|$)/);
+    if(filters)periods.push({from:filters[1],to:filters[2]});
+   }
+  }
+ }else if(type==='Ingresos'&&!periods.length){
   const initial=t.match(/fecha inicial\s*(?:>=|:)\s*(\d{1,2}\/\d{1,2}\/\d{4})/);
   const final=t.match(/fecha final\s*(?:<=|:)\s*(\d{1,2}\/\d{1,2}\/\d{4})/);
   if(initial&&final)periods.push({from:initial[1],to:final[1]});
