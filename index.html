@@ -50,6 +50,16 @@ window.accountsRequest=async function(action,consultation){
   if(!response.ok||result.ok!==true)throw new Error(result.error||'La operación no se completó.');
   return result;
 };
+window.reportsRequest=async function(action,payload){
+  var password=await clave('codede');
+  if(!password)throw Error('Se necesita la clave de acceso para consultar y guardar reportes.');
+  var response=await fetch('https://br-fragrant-dew-bduj2wj3-reportessicoin.compute.c-8.us-east-2.aws.neon.tech/reports',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+password},body:JSON.stringify(Object.assign({},payload,{action:action})),signal:AbortSignal.timeout(30000)});
+  if(response.status===401)sessionStorage.removeItem('clave_cuentas_codede');
+  if(response.status===404)throw Error('El servicio de reportes en Neon todavía no está habilitado.');
+  var result=await response.json();
+  if(!response.ok||result.ok!==true)throw Error(result.error||'No se confirmó la operación en Neon.');
+  return result;
+};
 var ch={on:function(){return ch},subscribe:function(){return ch}};
 window.supabase={createClient:function(){return{from:function(t){return new B(t)},channel:function(){return ch}}}};})();</script>
 <style>
@@ -5217,18 +5227,6 @@ $('File').onchange=async()=>{
 })();
 </script>
 <script src="accounts-neon.js?v=1.2.0"></script>
-<script>
-window.reportsRequest=async function(action,payload){
-  var password=await clave('codede');
-  if(!password)throw Error('Se necesita la clave de acceso para consultar y guardar reportes.');
-  var response=await fetch('https://br-fragrant-dew-bduj2wj3-reportessicoin.compute.c-8.us-east-2.aws.neon.tech/reports',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+password},body:JSON.stringify(Object.assign({},payload,{action:action})),signal:AbortSignal.timeout(30000)});
-  if(response.status===401)sessionStorage.removeItem('clave_cuentas_codede');
-  if(response.status===404)throw Error('El servicio de reportes en Neon todavía no está habilitado.');
-  var result=await response.json();
-  if(!response.ok||result.ok!==true)throw Error(result.error||'No se confirmó la operación en Neon.');
-  return result;
-};
-</script>
 <script src="reports-center.js?v=2.2.0"></script>
 </body>
 </html>
