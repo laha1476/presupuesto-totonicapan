@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.3.3
+// @version      2.3.4
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -33,7 +33,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.3.3</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.3.4</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -84,7 +84,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'2.3.3',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'2.3.4',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -244,7 +244,7 @@ function checkXls(bytes){
  if(bytes.byteLength<512||bytes.byteLength>20000000||![208,207,17,224,161,177,26,225].every((v,i)=>h[i]===v))throw Error('No se recibió un XLS original de SICOIN. No se repitió la impresión.');
  return bytes;
 }
-function reportLink(html,base){
+function reportLink(html,base,income=false){
  const d=new DOMParser().parseFromString(html,'text/html');
  if(d.querySelector('input[type=password],#challenge-form')||/just a moment|access denied/i.test(d.title))throw Error('SICOIN solicitó iniciar sesión o verificar el acceso. No se reintentó la impresión.');
  const values=[...d.querySelectorAll('a[href],iframe[src],frame[src],embed[src],object[data]')].map(e=>e.getAttribute('href')||e.getAttribute('src')||e.getAttribute('data'));
@@ -254,6 +254,15 @@ function reportLink(html,base){
  }
  const links=new Set();
  for(const raw of values)try{const u=new URL(raw,base);if(u.origin===location.origin&&!u.username&&!u.password&&/^\/presentacion\//i.test(u.pathname)&&/\/frmReportePDF\.aspx$/i.test(u.pathname))links.add(u.href);}catch{}
+ if(income&&links.size===0){
+  const intermediate=new Set();
+  for(const raw of values)try{
+   const u=new URL(raw,base);
+   if(u.origin===location.origin&&!u.username&&!u.password&&/^\/presentacion\/reportes\/frmMostrarReporteDinamico[.]aspx$/i.test(u.pathname)&&
+      u.searchParams.get('ID')==='00818216'&&u.searchParams.get('opGen')==='opOnLine'&&u.searchParams.get('BOLETIN_DIARIO')==='FALSE'&&[...u.searchParams].length===3)intermediate.add(u.href);
+  }catch{}
+  if(intermediate.size===1)return [...intermediate][0];
+ }
  if(links.size!==1)throw Error('SICOIN devolvió una pantalla intermedia que todavía no reconozco. No se repitió la impresión; revisá Descargas antes de volver a generar.');
  return [...links][0];
 }
@@ -427,10 +436,11 @@ function incomeError(){
  const broken=docs().find(d=>/error no controlado del sistema|NullReferenceException|403\s*-\s*forbidden|access is denied/i.test(d.body?.innerText||''));
  if(broken)throw Error('SICOIN devolvió un error al cargar Ingresos. Se detuvo la preparación; no se enviarán más filtros. Reabrí Ingresos desde Menú de Opciones.');
 }
-async function incomeStable(test,message){
+async function incomeStable(test,message,menuOnly=false){
  let previous=null,count=0;
  return until(()=>{
-  incomeError();const current=test();
+  if(!menuOnly)incomeError();
+  const current=test();
   if(!current){previous=null;count=0;return false}
   if(current===previous)count++;else{previous=current;count=1}
   return count>=4?current:false;
@@ -448,13 +458,70 @@ async function incomeFramesReady(p){
   return editor;
  },'Ingresos no terminó de cargar sus dos secciones. No se grabó ningún filtro.');
 }
-async function openSelected(){
+function incomeStage(message){
+ status.textContent=message;
+ if(typeof replyReport==='function')replyReport('toto-report-stage',{message});
+}
+async function showIncomeMenu(){
+ const heading=docs().find(d=>/\/menu\/heading[.]aspx$/i.test(d.location.pathname));
+ const frame=heading?.getElementById('MenuNavegacion');
+ if(!frame)return;
+ incomeStage('Ingresos · Abriendo el menú de SICOIN…');
+ if(!visible(frame)){
+  const show=heading.querySelector('#CapaVer img');
+  if(!show||!visible(show))throw Error('No se pudo mostrar el menú de SICOIN. No se solicitaron filtros.');
+  show.click();
+ }
+ const path=['Gobiernos locales','Ejecucion','Reportes'];
+ for(const [i,label] of path.entries()){
+  const node=await incomeStable(()=>{
+   const menu=frame.contentDocument;
+   if(!visible(frame)||!menu||menu.readyState!=='complete')return false;
+   const folders=[],parents=[];
+   for(const e of menu.querySelectorAll('div[id^="folder"]')){
+    if(!visible(e))continue;
+    const level=e.querySelector('tr')?.cells.length-3;
+    if(!(level>=0))continue;
+    parents.length=level;parents.push(normal(e.textContent));
+    if(level===i&&parents.every((name,j)=>name===normal(path[j])))folders.push(e);
+   }
+   if(folders.length!==1)return false;
+   const icon=folders[0].querySelector('img[id^="nodeIcon"]');
+   return icon&&/\/(plus|minus)/i.test(icon.src)&&icon;
+  },'No se pudo identificar '+label+' en el menú. Comprobá si SICOIN pide verificar el acceso.',true);
+  if(/\/plus/i.test(node.src)){
+   const link=node.closest('a');
+   if(!link)throw Error('Falta el control para desplegar '+label+'.');
+   link.click();
+  }
+ }
+ await incomeStable(()=>{
+  const items=[...frame.contentDocument.querySelectorAll('a[id^="itemTextLink"]')].filter(e=>visible(e)&&normal(e.textContent)==='dinamico de ejecucion presupuestaria de ingresos');
+  return items.length===1&&items[0];
+ },'No se desplegó el reporte de Ingresos en el menú. No se abrió una ruta directa.',true);
+}
+async function openIncomeForRequest(p){
+ try{return await openSelected()}catch(error){
+  const pages=docs();
+  const failed=pages.some(d=>/error no controlado del sistema|NullReferenceException/i.test(d.body?.innerText||''));
+  const denied=pages.some(d=>/403|access is denied|forbidden/i.test(d.body?.innerText||''));
+  if(!failed||denied||dynamicPreparationBlocked||!pages.some(d=>d.getElementById('MenuNavegacion')))throw error;
+  // Only retry opening, before the first write. Never replay a filter or print.
+  profileDocument(p);
+  incomeStage('Ingresos · La tabla no abrió. Reintentando una vez desde el menú…');
+  await wait(1500);
+  return openSelected(true);
+ }
+}
+async function openSelected(reopen=false){
  verify();const p=currentProfile(),u=new URL(p.entry,location.origin);
  let previousIncome=null;try{previousIncome=profileDocument(p)}catch{}
- if(previousIncome&&(p.kind!=='dynamic'||!dynamicPreparationBlocked)){if(p.kind==='dynamic')return incomeFramesReady(p);return previousIncome;}
+ if(!reopen&&previousIncome&&(p.kind!=='dynamic'||!dynamicPreparationBlocked)){if(p.kind==='dynamic')return incomeFramesReady(p);return previousIncome;}
  if(p.kind==='accounts'&&docs().some(d=>documentID(d)==='00814267'&&d.getElementById('DataGrid1')))return;
+ if(p.kind==='dynamic')await showIncomeMenu();
  const menu=docs().find(d=>/\/menu\/frmmenu.aspx$/i.test(d.location.pathname));
  const matches=menu?[...menu.querySelectorAll('a[id^="itemTextLink"]')].filter(a=>{
+  if(p.kind==='dynamic'&&a.getClientRects&&!visible(a))return false;
   const href=(a.getAttribute('href')||'').replace(/\\/g,'');
   const m=href.match(/cambiarUrl\(['"]([^'"]+)/i);if(!m)return false;
   const target=new URL(m[1],menu.baseURI);
@@ -540,7 +607,7 @@ async function refreshDynamicRows(){
  // SICOIN's legacy window.parent.frames(...) fails in Safari/Chrome. Use its
  // read-only toolbar action rather than repeating the filter insertion.
  toolbar(old,'Consultar todos los Registros').click();
- await until(()=>{const next=docs().find(d=>documentID(d)==='00818215');return next&&next!==old&&(!next.readyState||next.readyState==='complete')&&next.getElementById('DataGrid1')},'No se actualizó la tabla de filtros. No se volvió a grabar ningún filtro.');
+ await until(()=>{incomeError();const next=docs().find(d=>documentID(d)==='00818215');return next&&next!==old&&(!next.readyState||next.readyState==='complete')&&next.getElementById('DataGrid1')},'No se actualizó la tabla de filtros. No se volvió a grabar ningún filtro.');
 }
 let dynamicPreparationBlocked=false;
 async function prepareDynamic(p,r){
@@ -554,7 +621,7 @@ async function prepareDynamic(p,r){
  dynamicPreparationBlocked=true;
  for(let i=existing.length;i<stages.length;i++){
   let d=profileDocument(p);const [field,op,value,logical,target]=stages[i];
-  status.textContent='Preparando filtro '+(i+1)+' de 3: '+field+'…';
+  incomeStage('Ingresos · Filtro '+(i+1)+' de 3 · '+field+' '+op+' '+value);
   selectText(d,'FILTRO_L',field);
   d=await dynamicReady(p,field,target);
   selectText(d,'OpRelacional',op);setField(d,target,value);selectText(d,'OpLogico',logical);
@@ -573,7 +640,7 @@ async function prepareDynamic(p,r){
  // Refresh the lower list at most once, after all filters and groups; skip if already current.
  let complete=false;try{complete=dynamicMatches(r)}catch{}
  if(!complete){
-  status.textContent='Filtros cargados. Verificando la lista una sola vez…';
+  incomeStage('Ingresos · Consultando la tabla una vez para verificar los tres filtros…');
   await refreshDynamicRows();
   await until(()=>{try{return dynamicMatches(r)}catch{return false}},'No se confirmaron los tres filtros al final. No se generó el reporte ni se repitió Grabar.');
  }
@@ -601,6 +668,7 @@ async function prepareSelected(confirmed=false){
  status.textContent=p.name+' preparado. Revisá fechas y filtros en SICOIN; luego tocá '+p.download+'.';
 }
 function printKey(p,d){
+ if(p.kind==='dynamic')return 'toto-report-request:'+p.name+':'+JSON.stringify(dynamicExpected(range()));
  const fields=[...d.querySelectorAll('input,select')].filter(e=>e.type!=='hidden'&&e.type!=='password'&&e.type!=='submit'&&e.type!=='image').map(e=>[e.name||e.id,e.type==='radio'?e.checked:e.value]);
  return 'toto-report-request:'+p.name+':'+JSON.stringify(fields);
 }
@@ -750,7 +818,18 @@ async function requestSelectedXls(p,d){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);sessionStorage.setItem(key,'requested');
  try{
   let response=await fetch(action.href,{method,body,credentials:'same-origin',mode:'same-origin',signal:controller.signal}),bytes=await readLimited(response);
-  if(new Uint8Array(bytes)[0]!==208){const link=reportLink(new TextDecoder().decode(bytes),response.url);response=await fetch(link,{credentials:'same-origin',mode:'same-origin',signal:controller.signal});bytes=await readLimited(response);}
+  const income=p.kind==='dynamic';
+  const seen=new Set([action.href,response.url]);
+  for(let step=0;step<(income?2:1)&&new Uint8Array(bytes)[0]!==208;step++){
+   const link=reportLink(new TextDecoder().decode(bytes),response.url,income&&step===0);
+   if(seen.has(link))throw Error('SICOIN repitió una pantalla. No se volvió a imprimir.');
+   seen.add(link);
+   if(income)incomeStage('Ingresos · Esperando el archivo Excel de SICOIN…');
+   response=await fetch(link,{credentials:'same-origin',mode:'same-origin',signal:controller.signal});
+   bytes=await readLimited(response);
+   if(/\/frmReportePDF[.]aspx$/i.test(new URL(link).pathname))break;
+   seen.add(response.url);
+  }
   return checkXls(bytes);
  }catch(error){if(error.name==='AbortError')throw Error('SICOIN no respondió a tiempo. La solicitud pudo procesarse; no se repetirá automáticamente.');throw error;}finally{clearTimeout(timer);}
 }
@@ -763,7 +842,8 @@ async function updateRequestedReport(){
  if(!request.automatic&&!confirm('¿Preparar y enviar '+p.name+' a tu aplicación? Se generará una vez y no se guardará un archivo en Descargas.'))return;
  try{
   verify();replyReport('toto-report-stage',{message:'Abriendo '+p.name+' en SICOIN…'});
-  try{profileDocument(p)}catch{await openSelected()}
+  if(p.kind==='dynamic')await openIncomeForRequest(p);
+  else try{profileDocument(p)}catch{await openSelected()}
   let bytes,extension;
   if(['accounts','pending'].includes(p.kind)){
    const result=await exportGrid(p.kind==='accounts',true);bytes=new TextEncoder().encode(result.text).buffer;extension='csv';
