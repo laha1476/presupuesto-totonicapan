@@ -194,7 +194,74 @@ function buildExpensePDF(Ctor, report, layout, query, summaryOnly = false) {
  return doc;
 }
 
+function dynamicIncomeLayout(report,q){
+ if(report.type!=='Ingresos'||report.sheets.length!==1)return null;
+ const sheet=report.sheets[0];
+ const header=norm(sheet.rows.slice(0,15).map(r=>r.values.join(' ')).join(' '));
+ if(!header.includes('r00818216.rpt')||!header.includes('ejecucion presupuestaria de ingresos')||!header.includes('12100801'))return null;
+ const period=inspect(report.sheets,report.type).periods[0];
+ if(!period)return null;
+ const money=/^-?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}$/;
+ const records=[],classes=[];
+ let currentClass=null,total=null;
+ for(const row of sheet.rows){
+  const cells=Object.fromEntries(row.values.map((value,i)=>[columns(i),value.trim()]).filter(([,v])=>v));
+  const amounts=['Q','U','X','AB','AF','AJ'].map(col=>cells[col]||(col==='X'?cells.Y:'')||'');
+  const moneyCount=Object.values(cells).filter(v=>money.test(v)).length;
+  if(cells.G&&/^\d{2}$/.test(cells.C||'')){
+   currentClass={code:cells.C,name:cells.G};
+   if(moneyCount)return null;
+  }
+  if(!moneyCount)continue;
+  if(moneyCount!==6||!amounts.every(v=>money.test(v))||!currentClass)return null;
+  const rowTotal=norm(cells.E).replace(/:$/,'')==='gran total';
+  const classTotal=norm(cells.B).replace(/:$/,'')==='total'&&norm(cells.H)==='clase';
+  if(total||(!rowTotal&&!classTotal&&!cells.H))return null;
+  const record={number:row.number,code:rowTotal?'':classTotal?currentClass.code:cells.B||'',name:rowTotal?'TOTAL DEL REPORTE':classTotal?currentClass.name:cells.H,amounts,total:rowTotal,classTotal,category:currentClass};
+  records.push(record);
+  if(rowTotal)total=record;
+  if(classTotal)classes.push(record);
+ }
+ if(!total||!classes.length)return null;
+ const rows=records.filter(r=>!r.total&&!r.classTotal&&(!q||norm([r.code,r.name,r.category.name,...r.amounts].join(' ')).includes(norm(q))));
+ if(!rows.length)throw Error('No hay filas que coincidan con la búsqueda.');
+ return {rows,total,classes,period:period.from+' al '+period.to};
+}
+function buildDynamicIncomePDF(Ctor,layout){
+ const doc=new Ctor({orientation:'landscape',unit:'mm',format:'a4'});
+ const navy=[21,44,73],light=[237,243,249];
+ if(typeof doc.autoTable!=='function')throw Error('No se cargó el generador de tablas PDF.');
+ const title=(label,y,size=16)=>{doc.setFont('helvetica','bold');doc.setFontSize(size);doc.setTextColor(...navy);doc.text(label,12,y);};
+ const note=(label,y)=>{doc.setFont('helvetica','normal');doc.setFontSize(9);doc.setTextColor(60);doc.text(label,12,y);};
+ const headers=['Asignado Q','Modificación Q','Vigente Q','Percibido Q','Alzas Q','Saldo por ejecutar Q'];
+ const table=(head,body,widths,startY)=>doc.autoTable({head:[head],body,startY,margin:{left:12,right:12,top:22,bottom:16},rowPageBreak:'avoid',showHead:'everyPage',styles:{fontSize:8,cellPadding:2,overflow:'linebreak'},headStyles:{fillColor:navy},alternateRowStyles:{fillColor:light},columnStyles:Object.fromEntries(widths.map((width,i)=>[i,{cellWidth:width,halign:i>=2?'right':'left'}]))});
+ doc.setProperties({title:'Ejecución presupuestaria de ingresos - Totonicapán'});
+ title('Ejecución presupuestaria de ingresos',16,19);
+ note('Municipalidad de Totonicapán  |  '+layout.period+'  |  Importes en quetzales',24);
+ const a=layout.total.amounts;
+ const pct=Number(a[2].replace(/,/g,''))>0?(100*Number(a[3].replace(/,/g,''))/Number(a[2].replace(/,/g,''))).toFixed(2)+' %':'—';
+ table(['Indicador','Total del reporte'],[['Presupuesto vigente','Q '+a[2]],['Ingresos percibidos','Q '+a[3]],['Ejecución (percibido / vigente)',pct],['Alzas','Q '+a[4]],['Saldo por ejecutar','Q '+a[5]]],[100,70],33);
+ const y=doc.lastAutoTable.finalY;
+ title('Totales por clase de ingreso',y+11,13);
+ table(['Clase','Concepto',...headers],layout.classes.map(r=>[r.code,r.name,...r.amounts]),[14,79,30,30,30,30,30,30],y+15);
+ note('Los indicadores y subtotales corresponden al informe completo. El saldo es el que presenta SICOIN.',doc.lastAutoTable.finalY+8);
+ doc.addPage();
+ title('Detalle por concepto',15);
+ table(['Fila / clase','Concepto / cuenta',...headers],layout.rows.map(r=>[
+  r.number+' / '+r.category.code,r.name+(r.code?' · '+r.code:''),...r.amounts
+ ]),[20,73,30,30,30,30,30,30],22);
+ const pages=doc.getNumberOfPages();
+ for(let p=1;p<=pages;p++){
+  doc.setPage(p);
+  note('SICOIN GL · R00818216 · 12100801  |  '+layout.period,202);
+  doc.text(p+' / '+pages,285,202,{align:'right'});
+ }
+ return doc;
+}
+
 function buildPDF(Ctor,report,q,summaryOnly=false){
+ const dynamicIncome=dynamicIncomeLayout(report,q);
+ if(dynamicIncome)return buildDynamicIncomePDF(Ctor,dynamicIncome);
  const expense=expenseLayout(report);if(expense)return buildExpensePDF(Ctor,report,expense,summaryOnly?'':q,summaryOnly);
  const income=incomeLayout(report,q);if(income)return buildIncomePDF(Ctor,report,income,q);
  const selected=report.sheets.map(s=>({...s,rows:filtered(s,q)})).filter(s=>s.rows.length);
@@ -222,7 +289,7 @@ function buildPDF(Ctor,report,q,summaryOnly=false){
 }
 function mount(){
  const box=document.getElementById('viewReportes');if(!box)return;
- box.innerHTML=`<div class="rp-box"><h2>Centro de reportes SICOIN</h2><p class="rp-note">Carga de Excel habilitada · versión 2.2.3</p><p>Elegí el reporte y las fechas y tocá Actualizar. El proceso recibe el archivo, verifica sus encabezados y solicita guardarlo en Neon. Solo se muestra Guardado cuando la base lo confirma.</p><div class="rp-flex"><label>Reporte<select id="rpType">${TYPES.map(t=>'<option>'+t+'</option>').join('')}</select></label><label>Desde<input id="rpFrom" type="date"></label><label>Hasta / fecha de consulta<input id="rpDate" type="date"></label><label>Archivo original (.xls, .xlsx o .csv)<input id="rpFile" type="file" accept=".xls,.xlsx,.csv"></label></div><p><button id="rpUpdate" class="btn">Actualizar y guardar en Neon</button></p><p id="rpProgress" role="status">Abre SICOIN para preparar el reporte seleccionado y recibirlo aquí sin elegir un archivo.</p><p><button id="rpCloudRetry" class="btn" hidden>Reintentar guardar en Neon</button><button id="rpCloudRefresh" class="btn secondary">Ver reportes guardados en Neon</button></p><select id="rpCloudHistory" aria-label="Reporte en Neon"><option value="">Seleccionar reporte guardado</option></select><button id="rpCloudLoad" class="btn secondary">Abrir desde Neon</button><p><button id="rpSpecial" class="btn secondary">Abrir lector especializado</button></p><label><input id="rpConfirm" type="checkbox"> Confirmo que el archivo es de Totonicapán y revisé el tipo de reporte y la fecha de consulta.</label><p><button id="rpManualCloud" class="btn secondary" disabled>Guardar Excel descargado en Neon</button></p><p id="rpManualHint" class="rp-note">Elegí el Excel de Descargas y confirmá sus datos para habilitar el guardado.</p><p id="rpMessage" role="status">Elegí el tipo de reporte y cargá su archivo. No se cambian los cortes de presupuesto.</p><button id="rpSave" class="btn secondary" disabled>Guardar consulta en este dispositivo</button> <p class="rp-note">Este archivo se guarda en este navegador. La actualización automática necesita el servicio de reportes en Neon habilitado. Solo se confirma guardado después de recibir su comprobante. Los lectores de egresos y CODEDE conservan sus opciones de guardado existentes.</p></div><div class="rp-box"><h3>Consultas guardadas en este dispositivo</h3><select id="rpHistory" aria-label="Consulta guardada"><option value="">Seleccionar consulta</option></select><button id="rpLoad" class="btn secondary">Abrir consulta</button></div><div id="rpPreview" class="rp-box" hidden><h3 id="rpTitle"></h3><p id="rpChecks"></p><div class="rp-flex"><label>Hoja<select id="rpSheet"></select></label><label>Buscar en todas las columnas<input id="rpSearch" type="search" placeholder="Proyecto, cuenta, expediente…"></label></div><p id="rpCount"></p><button id="rpPdf" class="btn">Generar informe PDF</button> <button id="rpSummaryPdf" class="btn secondary" hidden>Descargar resumen PDF</button><p class="rp-note">El PDF incluye todas las hojas y todas las filas que coinciden con la búsqueda. Se conserva el número de fila para cotejar con Excel. Egresos consolidado muestra los nombres de las columnas financieras cuando reconoce el formato. Los totales del archivo se conservan como texto: no se recalculan ni se certifican.</p><div class="rp-table"><table><thead id="rpHead"></thead><tbody id="rpRows"></tbody></table></div><p><button id="rpPrev" class="btn secondary">Anterior</button> <span id="rpPage"></span> <button id="rpNext" class="btn secondary">Siguiente</button></p></div>`;
+ box.innerHTML=`<div class="rp-box"><h2>Centro de reportes SICOIN</h2><p class="rp-note">Carga de Excel habilitada · versión 2.2.4</p><p>Elegí el reporte y las fechas y tocá Actualizar. El proceso recibe el archivo, verifica sus encabezados y solicita guardarlo en Neon. Solo se muestra Guardado cuando la base lo confirma.</p><div class="rp-flex"><label>Reporte<select id="rpType">${TYPES.map(t=>'<option>'+t+'</option>').join('')}</select></label><label>Desde<input id="rpFrom" type="date"></label><label>Hasta / fecha de consulta<input id="rpDate" type="date"></label><label>Archivo original (.xls, .xlsx o .csv)<input id="rpFile" type="file" accept=".xls,.xlsx,.csv"></label></div><p><button id="rpUpdate" class="btn">Actualizar y guardar en Neon</button></p><p id="rpProgress" role="status">Abre SICOIN para preparar el reporte seleccionado y recibirlo aquí sin elegir un archivo.</p><p><button id="rpCloudRetry" class="btn" hidden>Reintentar guardar en Neon</button><button id="rpCloudRefresh" class="btn secondary">Ver reportes guardados en Neon</button></p><select id="rpCloudHistory" aria-label="Reporte en Neon"><option value="">Seleccionar reporte guardado</option></select><button id="rpCloudLoad" class="btn secondary">Abrir desde Neon</button><p><button id="rpSpecial" class="btn secondary">Abrir lector especializado</button></p><label><input id="rpConfirm" type="checkbox"> Confirmo que el archivo es de Totonicapán y revisé el tipo de reporte y la fecha de consulta.</label><p><button id="rpManualCloud" class="btn secondary" disabled>Guardar Excel descargado en Neon</button></p><p id="rpManualHint" class="rp-note">Elegí el Excel de Descargas y confirmá sus datos para habilitar el guardado.</p><p id="rpMessage" role="status">Elegí el tipo de reporte y cargá su archivo. No se cambian los cortes de presupuesto.</p><button id="rpSave" class="btn secondary" disabled>Guardar consulta en este dispositivo</button> <p class="rp-note">Este archivo se guarda en este navegador. La actualización automática necesita el servicio de reportes en Neon habilitado. Solo se confirma guardado después de recibir su comprobante. Los lectores de egresos y CODEDE conservan sus opciones de guardado existentes.</p></div><div class="rp-box"><h3>Consultas guardadas en este dispositivo</h3><select id="rpHistory" aria-label="Consulta guardada"><option value="">Seleccionar consulta</option></select><button id="rpLoad" class="btn secondary">Abrir consulta</button></div><div id="rpPreview" class="rp-box" hidden><h3 id="rpTitle"></h3><p id="rpChecks"></p><div class="rp-flex"><label>Hoja<select id="rpSheet"></select></label><label>Buscar en todas las columnas<input id="rpSearch" type="search" placeholder="Proyecto, cuenta, expediente…"></label></div><p id="rpCount"></p><button id="rpPdf" class="btn">Generar informe PDF</button> <button id="rpSummaryPdf" class="btn secondary" hidden>Descargar resumen PDF</button><p class="rp-note">El PDF incluye todas las hojas y todas las filas que coinciden con la búsqueda. Se conserva el número de fila para cotejar con Excel. Egresos consolidado muestra los nombres de las columnas financieras cuando reconoce el formato. Los totales del archivo se conservan como texto: no se recalculan ni se certifican.</p><div class="rp-table"><table><thead id="rpHead"></thead><tbody id="rpRows"></tbody></table></div><p><button id="rpPrev" class="btn secondary">Anterior</button> <span id="rpPage"></span> <button id="rpNext" class="btn secondary">Siguiente</button></p></div>`;
  const safariHelp = document.getElementById('reportesSafariHelp');
  if (safariHelp) box.prepend(safariHelp.content.cloneNode(true));
  const $=id=>document.getElementById('rp'+id);let report=null,page=0,reading=0,dirty=false,expensePreview=null;
