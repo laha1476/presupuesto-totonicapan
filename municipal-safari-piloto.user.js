@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.3.4
+// @version      2.3.5
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -33,7 +33,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.3.4</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.3.5</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -84,7 +84,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'2.3.4',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'2.3.5',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -467,38 +467,69 @@ async function showIncomeMenu(){
  const frame=heading?.getElementById('MenuNavegacion');
  if(!frame)return;
  incomeStage('Ingresos · Abriendo el menú de SICOIN…');
- if(!visible(frame)){
-  const show=heading.querySelector('#CapaVer img');
-  if(!show||!visible(show))throw Error('No se pudo mostrar el menú de SICOIN. No se solicitaron filtros.');
-  show.click();
- }
  const path=['Gobiernos locales','Ejecucion','Reportes'];
- for(const [i,label] of path.entries()){
-  const node=await incomeStable(()=>{
-   const menu=frame.contentDocument;
-   if(!visible(frame)||!menu||menu.readyState!=='complete')return false;
-   const folders=[],parents=[];
-   for(const e of menu.querySelectorAll('div[id^="folder"]')){
-    if(!visible(e))continue;
-    const level=e.querySelector('tr')?.cells.length-3;
-    if(!(level>=0))continue;
-    parents.length=level;parents.push(normal(e.textContent));
-    if(level===i&&parents.every((name,j)=>name===normal(path[j])))folders.push(e);
+ const isOpen=()=>{
+  const layer=heading.getElementById('Menu');
+  return layer?.style?.visibility?layer.style.visibility==='visible':visible(frame);
+ };
+ let opens=0,closed=0,step=0,last=null,count=0,reason='El menú no respondió.';
+ const deadline=Date.now()+40000;
+ while(Date.now()<deadline){
+  await wait(200);
+  if(!isOpen()){
+   last=null;count=0;step=0;
+   reason='El menú de SICOIN sigue cerrado.';
+   const show=heading.querySelector('#CapaVer img');
+   if(show&&visible(show)&&opens<2&&++closed>=(opens?8:2)){
+    opens++;closed=0;show.click();
    }
-   if(folders.length!==1)return false;
-   const icon=folders[0].querySelector('img[id^="nodeIcon"]');
-   return icon&&/\/(plus|minus)/i.test(icon.src)&&icon;
-  },'No se pudo identificar '+label+' en el menú. Comprobá si SICOIN pide verificar el acceso.',true);
-  if(/\/plus/i.test(node.src)){
-   const link=node.closest('a');
-   if(!link)throw Error('Falta el control para desplegar '+label+'.');
+   continue;
+  }
+  closed=0;
+  const menu=frame.contentDocument;
+  if(!menu||menu.readyState==='loading'||!menu.body){
+   reason='El contenido del menú no terminó de cargar.';continue;
+  }
+  if(/just a moment|performing security verification|verify you are human/i.test(menu.title+' '+menu.body.innerText))
+   throw Error('SICOIN pide verificar el acceso dentro del menú. Completá la verificación antes de actualizar.');
+  if(/403.{0,5}forbidden|access is denied|error no controlado del sistema/i.test(menu.body.innerText))
+   throw Error('SICOIN devolvió un error al abrir el menú. No se solicitaron filtros.');
+  const links=[...menu.querySelectorAll('a[id^="itemTextLink"]')].filter(e=>visible(e)&&normal(e.textContent)==='dinamico de ejecucion presupuestaria de ingresos');
+  let target=null;
+  if(links.length===1)target=links[0];
+  else{
+   const folders=[...menu.querySelectorAll('div[id^="folder"]')].filter(e=>visible(e)&&e.querySelector('img[id^="nodeIcon"]'));
+   let start=0,level=null;
+   for(let i=0;i<=step&&i<path.length;i++){
+    const candidates=[];
+    for(let j=start;j<folders.length;j++){
+     const row=folders[j],depth=row.querySelector('tr')?.cells.length;
+     if(level!==null&&depth<=level)break;
+     if((level===null||depth===level+1)&&normal(row.textContent)===normal(path[i]))candidates.push({row,depth,j});
+    }
+    if(candidates.length!==1){
+     reason=folders.length?'No se encontró una carpeta única para '+path[i]+'.':'El menú se abrió, pero no mostró carpetas desplegables.';
+     break;
+    }
+    const {row,depth,j}=candidates[0];level=depth;start=j+1;
+    if(i===step)target=row.querySelector('img[id^="nodeIcon"]');
+   }
+  }
+  if(!target){last=null;count=0;continue}
+  count=target===last?count+1:1;last=target;
+  if(count<4)continue;
+  if(target===links[0])return;
+  if(!/\/(plus|minus)/i.test(target.src))throw Error('No se reconoce el botón de '+path[step]+'.');
+  if(/\/plus/i.test(target.src)){
+   const link=target.closest('a');
+   if(!link)throw Error('Falta el control para desplegar '+path[step]+'.');
+   incomeStage('Ingresos · Abriendo '+path[step]+'…');
    link.click();
   }
+  step++;last=null;count=0;
+  reason='No se desplegó '+(path[step]||'el reporte de Ingresos')+'.';
  }
- await incomeStable(()=>{
-  const items=[...frame.contentDocument.querySelectorAll('a[id^="itemTextLink"]')].filter(e=>visible(e)&&normal(e.textContent)==='dinamico de ejecucion presupuestaria de ingresos');
-  return items.length===1&&items[0];
- },'No se desplegó el reporte de Ingresos en el menú. No se abrió una ruta directa.',true);
+ throw Error(reason+' No se grabaron filtros.');
 }
 async function openIncomeForRequest(p){
  try{return await openSelected()}catch(error){
