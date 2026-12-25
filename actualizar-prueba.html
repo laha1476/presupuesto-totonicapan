@@ -29,7 +29,7 @@ P.then=function(ok,ko){var q=this.q,h={'Content-Type':'application/json'};
 return (q.op==='select'?Promise.resolve(''):clave()).then(function(c){if(q.op!=='select'){if(!c)return{error:{message:'Se necesita la clave para hacer cambios.'}};q.clave=c}
 return fetch(API+'/q',{method:'POST',headers:h,body:JSON.stringify(q)}).then(function(r){return r.json().then(function(j){if(r.status===401)sessionStorage.removeItem('clave_presupuesto');return r.ok?j:{error:{message:j.error}}})}).catch(function(e){return{error:{message:e.message}}})}).then(ok,ko)};
 var ch={on:function(){return ch},subscribe:function(){return ch}};
-window.supabase={createClient:function(){return{from:function(t){return new B(t)},channel:function(){return ch}}}};})();</script>
+window.neonData={createClient:function(){return{from:function(t){return new B(t)},channel:function(){return ch}}}};})();</script>
 <style>
 :root{
   --ink:#16233A; --ink-soft:#2C3B54; --paper:#EFEAE0; --paper-2:#FBF9F4; --card:#FFFFFF;
@@ -923,7 +923,7 @@ el('Read').onclick=()=>location.reload();
       <div class="status-msg" id="jsonStatus"></div>
     </div>
 
-    <div id="setupBlock" style="margin-top:28px"><h3 style="margin-bottom:8px;font-family:var(--serif);font-size:15px;color:var(--ink);">Configuración de Supabase (opcional, recomendada)</h3><div id="setupBody"></div></div>
+    <div id="setupBlock" style="margin-top:28px"><h3 style="margin-bottom:8px;font-family:var(--serif);font-size:15px;color:var(--ink);">Tablas complementarias en Neon</h3><div id="setupBody"></div></div>
 
     <div class="snap-list">
       <h3 style="margin-bottom:8px;font-family:var(--serif);font-size:15px;color:var(--ink);">Cortes registrados</h3>
@@ -970,9 +970,7 @@ el('Read').onclick=()=>location.reload();
 (function(){
 "use strict";
 
-  /* ============ Supabase configuration ============ */
-  var SUPABASE_URL = "https://neon.supabase.co";
-  var SUPABASE_ANON_KEY = "ya-no-se-usa-clave-publica";
+  /* ============ Conexión con Neon ============ */
   var TABLE = "budget_obras_snapshots";
 
   var FIELD_MAP = {
@@ -983,8 +981,7 @@ el('Read').onclick=()=>location.reload();
   var FIELD_KEYS_CAMEL = Object.keys(FIELD_MAP);
   var FIELDS = ["asignado","modificado","vigente","preCompromiso","compromiso","devengado","pagado","saldoDisponible","saldoPorDevengar","saldoPorPagar"];
 
-  var isConfigured = /^https:\/\/.+\.supabase\.co/.test(SUPABASE_URL) && SUPABASE_ANON_KEY.length > 20;
-  var supabaseClient = (isConfigured && window.supabase) ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+  var neonClient = window.neonData ? window.neonData.createClient() : null;
 
   var state = { allSnaps: [], years: [], year: null, snapshots: [], selectedPeriod: null, filter:'todos', q:'', rgq:'', rgDisp:false, rgDev:false, finSel:{}, view:'resumen', sortKey:'pct', sortDir:'desc' };
   window.__printRegistry = [];
@@ -1964,11 +1961,11 @@ el('Read').onclick=()=>location.reload();
   // Recarga SOLO los cortes indicados y los mezcla con los que ya están en memoria (mucho más rápido que releer todo).
   async function loadPeriods(periods){
     periods = (periods||[]).filter(Boolean);
-    if(!supabaseClient || !periods.length || !(state.allSnaps||[]).length) return loadSnapshots();
+    if(!neonClient || !periods.length || !(state.allSnaps||[]).length) return loadSnapshots();
     try{
       var rows = [];
       for(var from=0; from<200000; from+=1000){
-        var r = await supabaseClient.from(TABLE).select('*').in('period_end', periods).order('period_end',{ascending:true}).order('id',{ascending:true}).range(from, from+999);
+        var r = await neonClient.from(TABLE).select('*').in('period_end', periods).order('period_end',{ascending:true}).order('id',{ascending:true}).range(from, from+999);
         if(r.error) throw r.error;
         rows = rows.concat(r.data||[]);
         if((r.data||[]).length < 1000) break;
@@ -1985,8 +1982,8 @@ el('Read').onclick=()=>location.reload();
     }
   }
   async function loadSnapshots(){
-    if(!supabaseClient){
-      setConfigBanner('Este dashboard todavía no está conectado a Supabase. Revisa el bloque <code>SUPABASE CONFIGURATION</code> en el script.');
+    if(!neonClient){
+      setConfigBanner('No se pudo iniciar la conexión con Neon. Recarga la página; si continúa, avisa a quien administra la aplicación.');
       return [];
     }
     try{
@@ -1994,7 +1991,7 @@ el('Read').onclick=()=>location.reload();
       // primero se cuenta el total y luego se piden varias páginas a la vez (antes era una tras otra).
       var PAGE = 1000, CONC = 5, allRows = [], useId = true;
       async function fetchPage(from){
-        var q = supabaseClient.from(TABLE).select('*').order('period_end', {ascending:true});
+        var q = neonClient.from(TABLE).select('*').order('period_end', {ascending:true});
         if(useId) q = q.order('id', {ascending:true});
         var r = await q.range(from, from + PAGE - 1);
         if(r.error && useId && /\bid\b/i.test(r.error.message||'')){ useId = false; return fetchPage(from); }
@@ -2008,7 +2005,7 @@ el('Read').onclick=()=>location.reload();
       }
       var total = null;
       try{
-        var cnt = await supabaseClient.from(TABLE).select('*', {count:'exact', head:true});
+        var cnt = await neonClient.from(TABLE).select('*', {count:'exact', head:true});
         if(!cnt.error && typeof cnt.count === 'number') total = cnt.count;
       }catch(_){ total = null; }
       if(total === null){
@@ -2037,8 +2034,8 @@ el('Read').onclick=()=>location.reload();
       setConfigBanner(null);
       return applyYear(snaps);
     }catch(e){
-      console.error("Error cargando desde Supabase:", e);
-      setConfigBanner('No se pudo leer de Supabase: <b>'+(e.message||e)+'</b>. Revisa que la tabla <code>budget_obras_snapshots</code> exista y que las políticas de RLS permitan lectura pública.');
+      console.error("Error cargando desde Neon:", e);
+      setConfigBanner('No se pudo leer de Neon: <b>'+(e.message||e)+'</b>. Revisa tu conexión a internet y el límite mensual de Neon, y toca «↻ Actualizar».');
       return [];
     }
   }
@@ -2046,7 +2043,7 @@ el('Read').onclick=()=>location.reload();
   async function saveSnapshot(periodEnd, periodStart, rows, statusElId, metaRec){
     var statusEl = document.getElementById(statusElId);
     try{
-      if(!supabaseClient) throw new Error('Supabase no está configurado todavía.');
+      if(!neonClient) throw new Error('No hay conexión con Neon.');
       var t0=Date.now(); __saving++; __mySaved[periodEnd]=Date.now();
       progBar(statusEl,'Guardando el corte del '+fmtDate(periodEnd)+'… no cierres la página.',3);
       await paintFrame();
@@ -2071,10 +2068,10 @@ el('Read').onclick=()=>location.reload();
 
   async function deleteSnapshot(periodEnd){
     try{
-      if(!supabaseClient) throw new Error('Supabase no está configurado.');
-      var res = await supabaseClient.from(TABLE).delete().eq('period_end', periodEnd);
+      if(!neonClient) throw new Error('No hay conexión con Neon.');
+      var res = await neonClient.from(TABLE).delete().eq('period_end', periodEnd);
       if(res.error) throw res.error;
-      if(V4.metaOk){ try{ await supabaseClient.from('budget_cortes_meta').delete().eq('period_end', periodEnd); }catch(x){} }
+      if(V4.metaOk){ try{ await neonClient.from('budget_cortes_meta').delete().eq('period_end', periodEnd); }catch(x){} }
       state.snapshots = await loadSnapshots();
       if(state.selectedPeriod===periodEnd) state.selectedPeriod = null;
       render();
@@ -3146,7 +3143,7 @@ el('Read').onclick=()=>location.reload();
 
   /* ---- Guardado seguro: nunca se pierde el corte anterior si algo falla ---- */
   async function replaceSnapshotSafely(periodEnd, rows, onProgress){
-    var old=await supabaseClient.from(TABLE).select('id').eq('period_end',periodEnd).range(0,9999);
+    var old=await neonClient.from(TABLE).select('id').eq('period_end',periodEnd).range(0,9999);
     if(!old.error){
       // 1) Se inserta TODO el corte nuevo en una sola operación (atómica). Si falla, el anterior sigue intacto.
       var oldIds=(old.data||[]).map(function(r){return r.id;});
@@ -3156,7 +3153,7 @@ el('Read').onclick=()=>location.reload();
       await Promise.all(Array.apply(null,Array(Math.min(CONC,chunks.length))).map(async function(){
         while(!failed){
           var k=nextc++; if(k>=chunks.length) return;
-          var r=await supabaseClient.from(TABLE).insert(chunks[k]).select('id');
+          var r=await neonClient.from(TABLE).insert(chunks[k]).select('id');
           if(r.error){ failed=r.error; return; }
           (r.data||[]).forEach(function(x){ newIds.push(x.id); });
           doneRows+=chunks[k].length; if(onProgress) try{ onProgress(doneRows,rows.length); }catch(_){}
@@ -3165,9 +3162,9 @@ el('Read').onclick=()=>location.reload();
       if(failed){
         // se retira lo que alcanzó a entrar; el corte anterior sigue intacto
         try{
-          if(!oldIds.length) await supabaseClient.from(TABLE).delete().eq('period_end',periodEnd);
-          else if(oldIds.every(function(x){return typeof x==='number';})) await supabaseClient.from(TABLE).delete().eq('period_end',periodEnd).gt('id',Math.max.apply(null,oldIds));
-          else if(newIds.length) await supabaseClient.from(TABLE).delete().in('id',newIds);
+          if(!oldIds.length) await neonClient.from(TABLE).delete().eq('period_end',periodEnd);
+          else if(oldIds.every(function(x){return typeof x==='number';})) await neonClient.from(TABLE).delete().eq('period_end',periodEnd).gt('id',Math.max.apply(null,oldIds));
+          else if(newIds.length) await neonClient.from(TABLE).delete().in('id',newIds);
         }catch(_){}
         throw failed;
       }
@@ -3175,26 +3172,26 @@ el('Read').onclick=()=>location.reload();
       // 2) Se borra el corte anterior en UNA sola sentencia (atómica): o se borra completo o no se borra nada.
       var numeric=oldIds.every(function(x){return typeof x==='number';});
       var del = numeric
-        ? await supabaseClient.from(TABLE).delete().eq('period_end',periodEnd).lte('id',Math.max.apply(null,oldIds))
-        : await supabaseClient.from(TABLE).delete().in('id',oldIds);
+        ? await neonClient.from(TABLE).delete().eq('period_end',periodEnd).lte('id',Math.max.apply(null,oldIds))
+        : await neonClient.from(TABLE).delete().in('id',oldIds);
       if(del.error){
         // 3) No se pudo quitar lo anterior: se retira lo nuevo (también en una sola sentencia) y todo queda como estaba.
         var back = numeric
-          ? await supabaseClient.from(TABLE).delete().eq('period_end',periodEnd).gt('id',Math.max.apply(null,oldIds))
-          : await supabaseClient.from(TABLE).delete().in('id',newIds);
+          ? await neonClient.from(TABLE).delete().eq('period_end',periodEnd).gt('id',Math.max.apply(null,oldIds))
+          : await neonClient.from(TABLE).delete().in('id',newIds);
         throw new Error('No se pudo reemplazar el corte; se conservó el anterior'+(back.error?' (aviso: quedaron filas duplicadas, vuelve a cargar el archivo)':'')+'. Detalle: '+del.error.message);
       }
       return;
     }
     // Sin columna id: respaldo en memoria y restauración si falla la inserción
-    var bk=await supabaseClient.from(TABLE).select('*').eq('period_end',periodEnd).range(0,9999);
+    var bk=await neonClient.from(TABLE).select('*').eq('period_end',periodEnd).range(0,9999);
     if(bk.error) throw bk.error;
     var backup=bk.data||[];
-    var d2=await supabaseClient.from(TABLE).delete().eq('period_end',periodEnd);
+    var d2=await neonClient.from(TABLE).delete().eq('period_end',periodEnd);
     if(d2.error) throw d2.error;
-    var i2=await supabaseClient.from(TABLE).insert(rows);
+    var i2=await neonClient.from(TABLE).insert(rows);
     if(i2.error){
-      if(backup.length){ await supabaseClient.from(TABLE).insert(backup); }
+      if(backup.length){ await neonClient.from(TABLE).insert(backup); }
       throw new Error('No se pudo guardar el corte nuevo; se restauró el anterior. Detalle: '+i2.error.message);
     }
   }
@@ -3203,7 +3200,7 @@ el('Read').onclick=()=>location.reload();
     try{
       var snap=state.snapshots.find(function(x){return x.periodEnd===periodEnd;});
       var name=(snap&&snap.createdBy.length)?cleanName(snap.createdBy[0]):'';
-      var r=await supabaseClient.from(TABLE).update({created_by:name||'Validado'}).eq('period_end',periodEnd);
+      var r=await neonClient.from(TABLE).update({created_by:name||'Validado'}).eq('period_end',periodEnd);
       if(r.error) throw r.error;
       state.snapshots=await loadPeriods([periodEnd]); render();
       flashSyncBanner('Corte del '+fmtDate(periodEnd)+' marcado como validado.');
@@ -3253,19 +3250,19 @@ el('Read').onclick=()=>location.reload();
   }
   async function upsertMeta(rec){
     if(!V4.metaOk) return;
-    var r=await supabaseClient.from('budget_cortes_meta').upsert(rec,{onConflict:'period_end'});
+    var r=await neonClient.from('budget_cortes_meta').upsert(rec,{onConflict:'period_end'});
     if(r.error) throw r.error;
   }
   async function loadMeta(){
     try{
-      var r=await supabaseClient.from('budget_cortes_meta').select('*').range(0,4999);
+      var r=await neonClient.from('budget_cortes_meta').select('*').range(0,4999);
       if(r.error) throw r.error;
       V4.metaOk=true; var m={}; (r.data||[]).forEach(function(x){ m[String(x.period_end).slice(0,10)]=x; }); return m;
     }catch(e){ V4.metaOk=false; return {}; }
   }
   async function loadTasks(){
     try{
-      var r=await supabaseClient.from('budget_seguimiento').select('*').order('actualizado_en',{ascending:false}).range(0,1999);
+      var r=await neonClient.from('budget_seguimiento').select('*').order('actualizado_en',{ascending:false}).range(0,1999);
       if(r.error) throw r.error;
       V4.tasksOk=true; V4.tasks=(r.data||[]).map(function(t){ if(typeof t.comentarios==='string'){ try{t.comentarios=JSON.parse(t.comentarios);}catch(e){t.comentarios=[];} } if(!Array.isArray(t.comentarios)) t.comentarios=[]; return t; });
     }catch(e){ V4.tasksOk=false; V4.tasks=[]; }
@@ -3668,7 +3665,7 @@ el('Read').onclick=()=>location.reload();
   function renderSeguim(){
     var box=document.getElementById('segBody'); if(!box) return;
     if(V4.tasksOk===false){
-      box.innerHTML='<div class="setup-card"><h3>Falta crear la tabla de seguimiento</h3><p>Para registrar tareas con responsable, fecha y comentarios, ejecuta una sola vez el SQL de configuración en Supabase (SQL Editor → New query → pegar → Run). Luego pulsa «↻ Actualizar».</p><button class="btn" type="button" data-copysql="1">Copiar SQL</button> <a href="#" class="lnk" data-gotoview="carga">Ver instrucciones en «Cargar información»</a></div>';
+      box.innerHTML='<div class="setup-card"><h3>No se pudo leer el seguimiento</h3><p>La tabla de seguimiento está en Neon, pero no respondió. Toca «↻ Actualizar» para intentarlo de nuevo.</p></div>';
       updatePills(); return; }
     var st=taskStats(), T=(V4.tasks||[]).slice();
     var f=V4.tf, q=(f.q||'').toLowerCase();
@@ -3726,7 +3723,7 @@ el('Read').onclick=()=>location.reload();
     var rec={titulo:titulo,detalle:document.getElementById('tmDetalle').value.trim()||null,responsable:document.getElementById('tmResp').value.trim()||null,
       fecha_limite:document.getElementById('tmFecha').value||null,obra_key:taskDraft.obra_key||null,obra_label:taskDraft.obra_label||null,programa_code:taskDraft.programa_code||null,
       corte:cur?cur.periodEnd:null,origen:taskDraft.origen||'manual',creado_por:currentMemberName(),estado:'abierto',comentarios:[]};
-    try{ var r=await supabaseClient.from('budget_seguimiento').insert(rec); if(r.error) throw r.error;
+    try{ var r=await neonClient.from('budget_seguimiento').insert(rec); if(r.error) throw r.error;
       closeMd('taskModal'); await loadTasks(); render(); flashSyncBanner('Tarea creada en la bandeja de seguimiento.');
     }catch(e){ msg.className='status-msg err'; msg.textContent='No se pudo crear: '+e.message; }
   }
@@ -3739,22 +3736,21 @@ el('Read').onclick=()=>location.reload();
     if(upd.estado==='resuelto' && !upd.evidencia && !c && !(t.comentarios||[]).length){ alert('Para resolver una tarea deja una evidencia o un comentario que explique cómo se resolvió.'); return; }
     if(upd.estado!==t.estado) com.push({autor:currentMemberName()||'Sin nombre',fecha:new Date().toISOString(),texto:'Estado: '+ESTADO_T[t.estado]+' → '+ESTADO_T[upd.estado]});
     upd.comentarios=com;
-    try{ var r=await supabaseClient.from('budget_seguimiento').update(upd).eq('id',t.id); if(r.error) throw r.error; await loadTasks(); render(); flashSyncBanner('Tarea actualizada.'); }
+    try{ var r=await neonClient.from('budget_seguimiento').update(upd).eq('id',t.id); if(r.error) throw r.error; await loadTasks(); render(); flashSyncBanner('Tarea actualizada.'); }
     catch(e){ alert('No se pudo guardar: '+e.message); }
   }
   async function deleteTask(id){
     if(!confirm('¿Eliminar esta tarea y sus comentarios? No se puede deshacer.')) return;
-    try{ var r=await supabaseClient.from('budget_seguimiento').delete().eq('id',id); if(r.error) throw r.error; await loadTasks(); render(); }catch(e){ alert('No se pudo eliminar: '+e.message); }
+    try{ var r=await neonClient.from('budget_seguimiento').delete().eq('id',id); if(r.error) throw r.error; await loadTasks(); render(); }catch(e){ alert('No se pudo eliminar: '+e.message); }
   }
 
   /* ---------- Configuración (Carga) ---------- */
-  var SETUP_SQL = "-- =====================================================================\n--  Configuraci\u00f3n OPCIONAL de Supabase para el Panel de Ejecuci\u00f3n\n--  Ejecutar UNA vez en: Supabase > SQL Editor > New query > Run\n--  (El panel funciona sin esto, pero con esto guarda la validaci\u00f3n de\n--   cada corte con campos propios y habilita la bandeja de seguimiento.)\n-- =====================================================================\n\n-- 1) Estado de validaci\u00f3n de cada corte -------------------------------\ncreate table if not exists public.budget_cortes_meta (\n  period_end       date primary key,\n  estado           text not null default 'sin_verificar'\n                   check (estado in ('coincide','con_diferencias','sin_verificar','validado')),\n  diferencias      jsonb,          -- diferencia por campo (calculado - oficial)\n  total_oficial    jsonb,\n  total_calculado  jsonb,\n  detalle          jsonb,          -- p. ej. {\"parcial\":true,\"maxDiff\":12.5}\n  revisor          text,\n  revisado_en      timestamptz,\n  observaciones    text,\n  creado_por       text,\n  creado_en        timestamptz not null default now()\n);\nalter table public.budget_cortes_meta enable row level security;\ndrop policy if exists \"meta_read\"   on public.budget_cortes_meta;\ndrop policy if exists \"meta_insert\" on public.budget_cortes_meta;\ndrop policy if exists \"meta_update\" on public.budget_cortes_meta;\ndrop policy if exists \"meta_delete\" on public.budget_cortes_meta;\ncreate policy \"meta_read\"   on public.budget_cortes_meta for select to anon, authenticated using (true);\ncreate policy \"meta_insert\" on public.budget_cortes_meta for insert to anon, authenticated with check (true);\ncreate policy \"meta_update\" on public.budget_cortes_meta for update to anon, authenticated using (true) with check (true);\ncreate policy \"meta_delete\" on public.budget_cortes_meta for delete to anon, authenticated using (true);\n\n-- 2) Bandeja de seguimiento -------------------------------------------\ncreate table if not exists public.budget_seguimiento (\n  id             bigint generated always as identity primary key,\n  creado_en      timestamptz not null default now(),\n  actualizado_en timestamptz not null default now(),\n  obra_key       text,             -- programa|subprograma|proyecto|actividad|obra\n  obra_label     text,\n  programa_code  text,\n  corte          date,             -- corte en que se detect\u00f3\n  origen         text,             -- alerta | calidad | ficha | manual\n  titulo         text not null,\n  detalle        text,\n  responsable    text,\n  fecha_limite   date,\n  estado         text not null default 'abierto'\n                 check (estado in ('abierto','en_proceso','resuelto','descartado')),\n  evidencia      text,\n  comentarios    jsonb not null default '[]'::jsonb,\n  creado_por     text\n);\ncreate index if not exists budget_seguimiento_estado_idx on public.budget_seguimiento (estado, fecha_limite);\ncreate index if not exists budget_seguimiento_obra_idx   on public.budget_seguimiento (obra_key);\nalter table public.budget_seguimiento enable row level security;\ndrop policy if exists \"seg_read\"   on public.budget_seguimiento;\ndrop policy if exists \"seg_insert\" on public.budget_seguimiento;\ndrop policy if exists \"seg_update\" on public.budget_seguimiento;\ndrop policy if exists \"seg_delete\" on public.budget_seguimiento;\ncreate policy \"seg_read\"   on public.budget_seguimiento for select to anon, authenticated using (true);\ncreate policy \"seg_insert\" on public.budget_seguimiento for insert to anon, authenticated with check (true);\ncreate policy \"seg_update\" on public.budget_seguimiento for update to anon, authenticated using (true) with check (true);\ncreate policy \"seg_delete\" on public.budget_seguimiento for delete to anon, authenticated using (true);\n\n-- 3) M\u00e1s tiempo para consultas (evita \"statement timeout\") -------------\nalter role anon set statement_timeout = '30s';\nnotify pgrst, 'reload config';\nnotify pgrst, 'reload schema';\n";
   function renderSetup(){
     var el=document.getElementById('setupBody'); if(!el) return;
     function row(ok,name,desc){ return '<div class="setup-row"><span class="badge '+(ok===true?'ok':(ok===false?'rev':'gray'))+'" style="margin:0">'+(ok===true?'✓ Listo':(ok===false?'Falta':'…'))+'</span><span><b>'+name+'</b><small>'+desc+'</small></span></div>'; }
     el.innerHTML=row(V4.metaOk,'Registro de validación por corte','Guarda estado, diferencias, revisor y observaciones con campos propios.')+
       row(V4.tasksOk,'Bandeja de seguimiento','Tareas con responsable, fecha, comentarios y evidencia.')+
-      ((V4.metaOk&&V4.tasksOk)?'':'<p class="note-sm">En Supabase abre <b>SQL Editor → New query</b>, pega el SQL y pulsa <b>Run</b>. Después pulsa «↻ Actualizar». Es seguro ejecutarlo más de una vez.</p><button class="btn" type="button" data-copysql="1">Copiar SQL de configuración</button>');
+      ((V4.metaOk&&V4.tasksOk)?'':'<p class="note-sm">Si alguna aparece como «Falta», Neon no respondió al consultarla. Toca «↻ Actualizar» para intentarlo de nuevo.</p>');
   }
 
   /* ---------- Modo reunión, montos exactos, filtros guardados ---------- */
@@ -3824,7 +3820,6 @@ el('Read').onclick=()=>location.reload();
     });
     document.addEventListener('click',function(e){
       var t=e.target;
-      var cp=t.closest('[data-copysql]'); if(cp){ try{ navigator.clipboard.writeText(SETUP_SQL); flashSyncBanner('SQL copiado. Pégalo en Supabase → SQL Editor.'); }catch(x){ prompt('Copia este SQL:',SETUP_SQL.slice(0,200)+'…'); } return; }
       var gv=t.closest('[data-gotoview]'); if(gv){ e.preventDefault(); switchView(gv.getAttribute('data-gotoview')); return; }
       var mv=t.closest('[data-mv]'); if(mv){ switchView(mv.getAttribute('data-mv')); return; }
       var fo=t.closest('[data-follow]'); if(fo){ e.preventDefault(); e.stopImmediatePropagation(); try{ openTaskModal(JSON.parse(decodeURIComponent(fo.getAttribute('data-follow')))); }catch(x){} return; }
@@ -4347,8 +4342,8 @@ el('Read').onclick=()=>location.reload();
 
   var __rtTimer=null, __rtPend={}, __rtAll=false;
   function subscribeRealtime(){
-    if(!supabaseClient) return;
-    supabaseClient.channel('budget_obras_changes')
+    if(!neonClient) return;
+    neonClient.channel('budget_obras_changes')
       .on('postgres_changes', { event:'*', schema:'public', table:TABLE }, function(payload){
         // Antes cada fila insertada/borrada disparaba una recarga COMPLETA de la tabla (cientos por cada corte guardado).
         // Ahora se juntan los avisos, se ignoran los de esta misma sesión y se recarga una sola vez solo lo que cambió.
@@ -4423,7 +4418,7 @@ el('Read').onclick=()=>location.reload();
     var id=++n; set('a','Conectando…');
     try{
       var r=await Promise.race([
-        window.supabase.createClient().from('budget_cortes_meta').select('*'),
+        window.neonData.createClient().from('budget_cortes_meta').select('*'),
         new Promise(function(_,no){setTimeout(function(){no(new Error('tiempo'))},15000);})
       ]);
       if(!r||r.error||!Array.isArray(r.data)) throw new Error('sin datos');
