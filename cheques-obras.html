@@ -1,0 +1,222 @@
+<!doctype html><html lang="es-GT"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cheques y obras · Totonicapán</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f0f3f7;color:#162e46;font:16px/1.45 system-ui}main,header div{max-width:1250px;margin:auto;padding:20px}header{background:#122f50;color:white;border-bottom:4px solid #e2b85f}h1{font: bold 32px Georgia;margin:8px 0}header a{color:#fff}small{font-size:13px}section,details{background:white;border:1px solid #d7dfe6;border-radius:14px;padding:16px;margin-bottom:14px}summary,h2{font-size:18px;font-weight:700;cursor:pointer;margin:0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:12px 0}input,button,select{max-width:100%;font:inherit;color:inherit;padding:10px;border:1px solid #bac9d6;border-radius:9px;background:white;margin:4px 0}label{display:block;font-size:15px;font-weight:600}label input:not([type=checkbox]),label select{display:block;width:100%}button{cursor:pointer;font-size:15px;font-weight:650}.go{background:#1456a0;color:white;border-color:#1456a0}button:disabled{opacity:.5}#msg{padding:12px;background:#e2edf9;border-radius:8px}#msg.bad{color:#882919;background:#ffe8df}.grid article{background:#eff5fa;border-radius:10px;padding:14px}article b{display:block;font-size:21px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;vertical-align:top;padding:11px 8px;border-bottom:1px solid #dae2ea;overflow-wrap:anywhere}th{background:#18395c;color:white}td:nth-child(3){text-align:right;white-space:nowrap}td small{display:block;color:#586b80}tr:nth-child(even){background:#f7f9fb}.scroll{overflow:auto}#report{min-width:780px}dialog{width:min(600px,94vw);border:none;border-radius:14px;color:inherit}dialog::backdrop{background:#132c47aa}#detail{white-space:pre-wrap;overflow-wrap:anywhere}#key{width:215px}a{color:#1656a0}button.link{border:none;text-decoration:underline;color:#1456a0;padding:0;background:transparent}
+@media print{.no,details,dialog,header a,button,#msg{display:none!important}body,header,section,th{background:white;color:black;padding:0;border:0}main,header div{padding:0}#report{min-width:0;font-size:10px}.scroll{overflow:visible}tr{break-inside:avoid}small,td small{font-size:10px}td,th{padding:5px}@page{size:landscape;margin:10mm}}
+</style>
+<header><div><small>MUNICIPALIDAD DE TOTONICAPÁN &nbsp; / &nbsp; TESORERÍA</small><h1>Cheques y pagos por obra</h1><a href="./">Volver al tablero</a> · <a href="./Tesoreria-2.5.0.user.js" download>Ayudante de Safari 2.5.0</a></div></header>
+<main>
+<section class=no><h2>1 &nbsp; Consultar el período</h2><div class=grid><label>Desde<input id=from type=date></label><label>Hasta<input id=to type=date></label><div><button id=month>Este mes</button> <button id=year>Año a hoy</button></div></div>
+<button id=auto class=go>Obtener ambos Excel de SICOIN</button>
+<details style="margin:10px 0"><summary>Usar archivos de SICOIN</summary>En Tesorería → Reportes exportá estos dos listados en Excel con el mismo período y cuenta. Si los títulos son distintos, adaptá una copia a la plantilla.
+<div class=grid><label>Listado de cheques con expediente<input id=c type=file accept=".xls,.xlsx,.csv"></label><label>Boletín de Caja Movimiento Diario por Cuenta Corriente<input id=b type=file accept=".xls,.xlsx,.csv"></label></div><button id=tpl>Descargar plantilla Excel</button></details>
+<label><input type=checkbox id=confirm> Verifiqué que ambos listados corresponden a Totonicapán, la misma Cuenta Única del Tesoro y el período indicado.</label>
+<button class=go id=run>Cruzar archivos</button> <span id=state></span>
+</section>
+<section class=no><h2>2 &nbsp; Obras y consultas en Neon</h2>
+<input id=key type=password placeholder="Clave de reportes" aria-label="Clave de reportes" autocomplete=off> <button id=cat>Buscar obras del presupuesto</button> <button id=save>Guardar cruce</button> <button id=list>Ver guardados</button> <select id=history aria-label="Consulta guardada"><option value="">Elegir consulta</option></select> <button id=load>Abrir</button>
+<br><small id=info>La clave se usa solo al consultar o guardar. Cada guardado crea una copia independiente del presupuesto.</small></section>
+<p id=msg role=status>Elegí dos archivos o iniciá la consulta con el ayudante de Safari.</p>
+<section id=results hidden><h2 id=title></h2><div class="grid no"><label>Cheque, obra, concepto o proveedor<input id=q type=search placeholder="Buscar…"></label><label>Mes<select id=mes></select></label><label>Estado<select id=filter><option value="">Todos</option><option>Con obra</option><option>Sin obra asignada</option><option>Por revisar</option><option>Sin obra aplicable</option></select></label><label>Agrupar por<select id=mode><option value="">Detalle</option><option value="obra">Obra confirmada</option><option value="benef">Beneficiario</option><option value="mes">Mes</option></select></label></div>
+<div class=grid id=stats></div>
+<p id=notes></p><div class=no><button id=exportar class=go>Exportar Excel</button> <button id=pdf>Imprimir / PDF</button></div>
+<div class=scroll><table id=report></table></div>
+<div class=no><button id=prev>Anterior</button> <span id=page></span> <button id=next>Siguiente</button></div>
+<small>Consulta de trabajo. Solo los cheques conciliados entran en los totales. Las propuestas requieren revisión del expediente. Una discrepancia puede mostrar una fila por fuente.</small></section>
+<dialog id=dlg><h2>Revisar pago</h2><p id=detail></p><div id=edit><label>Obra del presupuesto<select id=pick></select></label><p>Confirmá solo si el expediente respalda la obra. Si hay varias, dejalo pendiente.</p><button id=assign class=go>Confirmar selección</button></div><button id=close>Cerrar</button></dialog></main>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script>
+'use strict';
+const norm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const compact=x=>norm(x).replaceAll(' ','');
+function dateOf(v){
+ let s=String(v??'').trim().split(/[ T]/)[0].replaceAll('/','-'),m=s.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
+ if(m)s=m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');
+ return /^20\d\d-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s?s:''
+}
+function money(v){
+ const s=String(v??'').replace(/[Q\s]/gi,'');
+ if(!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(s))return null;
+ const [a,b='']=s.replaceAll(',','').split('.'),c=Number(a)*100+Number(b.padEnd(2,'0'));return Number.isSafeInteger(c)?c:null
+}
+const aliases={fecha:'fecha|fechaemision|fechadeemision|fechaaprobacion|faprob|faprobacion|femision|fechacheque|fechadecheque|fechapago',cheque:'cheque|nocheque|numerocheque|numerodecheque|nodecheque|numcheque|nocheques|nodoctobancario|nodocumentobancario|documentobancario|nodoctobanco',cent:'monto|montodebito|debito|valor|montocheque|montodelcheque|importe|valorcheque|valordelcheque|montopagado|montototal|total',op:'operacionbancaria|operacionbanco|opbancaria|tipodeoperacion',benef:'beneficiario|nombredelbeneficiario|nombrebeneficiario|proveedor|afavorde|nitbeneficiario',exp:'expediente|noexpediente|noexp|numerodeexpediente|nroexpediente|nodeexpediente',pago:'nopago|pago|numerodepago|nodepago',desc:'descripcion|concepto|detalle|descripciondelpago|descripcionpago|conceptodepago',estado:'estado|estatus|estadocheque',ref:'operaciontesoreria|operaciondetesoreria',obra:'obra|nombreobra|nombredeobra|nombredelaobra',cuenta:'cuentacorriente|cuentamonetaria|nocuenta|cuenta'};
+function header(r){
+ let h={};r.forEach((v,i)=>{for(const [k,a] of Object.entries(aliases))if(a.split('|').includes(compact(v))&&h[k]==null)h[k]=i});return h
+}
+const numberId=v=>String(v??'').trim().replace(/\.00?$/,'').replace(/^(\d{1,3}(?:,\d{3})+)$/,m=>m.replaceAll(',','')).replace(/^0+(?=\d)/,'');
+function parse(sheets,kind){
+ const ledger=kind==='B',out=[],issues=[],accounts=new Set();let headings=0,local=false,skip=0;
+ for(const [sheet,rows] of sheets){
+  let map=null,account='';
+  rows.forEach((r,n)=>{
+   const row=r.join(' '),clean=norm(row),ref=kind+' · '+sheet+' · '+(n+1);
+   if(clean.includes('municipalidad de totonicapan')||clean.includes('12100801'))local=true;
+   const a=clean.match(/(?:cuenta (?:corriente|monetaria)|no cuenta)\s+(\d{6,20})\b/);
+   if(a){account=a[1];accounts.add(account)}
+   const h=header(r);
+   if(h.cheque!=null&&h.cent!=null&&h.fecha!=null){
+    if(ledger&&h.op==null)throw Error('El boletín requiere Operación bancaria para separar notas de débito y crédito.');
+    headings++;map=h;return
+   }
+   if(!map)return;
+   const g=k=>String(r[map[k]]??'').trim();
+   const cheque=numberId(g('cheque')),fecha=dateOf(g('fecha')),cent=money(g('cent'));
+   if(ledger&&!/^cheques?\b/.test(norm(g('op')))){if(fecha)skip++;return}
+   if(!fecha&&!/^\d+$/.test(cheque)&&!ledger)return;
+   if(!/^\d{1,24}$/.test(cheque)||!fecha||cent===null){issues.push(ref+' · verificar fecha, cheque e importe');return}
+   const acc=g('cuenta').match(/\b\d{6,20}\b/)?.[0]||account;
+   if(acc)accounts.add(acc);
+   out.push({fecha,cheque,cent,benef:g('benef'),desc:g('desc'),pago:g('pago'),exp:g('exp'),ref:g('ref'),estado:g('estado'),obra:g('obra'),fuente:ref,acc});
+  })
+ }
+ if(!headings||!out.length)throw Error((ledger?'Boletín':'Cheques')+' · No reconocí filas con fecha, número y monto. Revisá los encabezados o usá la plantilla.');
+ if(accounts.size>1)throw Error('Hay varias cuentas. Exportá únicamente la Cuenta Única del Tesoro.');
+ return {out,issues,skip,account:[...accounts][0],local}
+}
+function cross(c,b,from,to,confirmed){
+ if(!dateOf(from)||!dateOf(to)||from>to||from.slice(0,4)!==to.slice(0,4))throw Error('Revisá el intervalo del mismo ejercicio.');
+ if(c.account&&b.account&&c.account!==b.account)throw Error('Las cuentas bancarias son distintas.');
+ if(!confirmed)throw Error('Confirmá entidad, cuenta y período en los dos archivos.');
+ const group=rows=>{let m=new Map;for(const r of rows){const id=r.fecha.slice(0,4)+'/'+r.cheque;if(!m.has(id))m.set(id,[]);m.get(id).push(r)}return m};
+ const C=group(c.out),B=group(b.out),res=[];
+ for(const id of new Set([...C.keys(),...B.keys()])){
+  const x=C.get(id)||[],y=B.get(id)||[],a=x[0],z=y[0],r=z||a;
+  if(![...x,...y].some(q=>q.fecha>=from&&q.fecha<=to))continue;
+  let estado=x.length>1||y.length>1?'Duplicado o desglose':!a?'Solo boletín':!z?'Solo cheques':a.cent!==z.cent?'Importe distinto':a.fecha!==z.fecha?'Fecha distinta':a.pago&&z.pago&&numberId(a.pago)!==numberId(z.pago)?'Pago distinto':'Conciliado';
+  if([...x,...y].some(q=>/anulad|reversad|cancelado|invalidado/.test(norm(q.estado+' '+q.desc))))estado='Revisar anulación';
+  const base=estado==='Conciliado'?[a,z]:[...x,...y];
+  for(const t of estado==='Conciliado'?[r]:base){
+   if(t.fecha<from||t.fecha>to)continue;
+   const rs=estado==='Conciliado'?base:[t],join=k=>[...new Set(rs.map(q=>q[k]).filter(Boolean))].join(' · ');
+   const same=estado==='Conciliado';
+   res.push({fecha:t.fecha,cheque:t.cheque,cent:t.cent,pago:t.pago||(same?a.pago:''),exp:join('exp'),benef:t.benef||(same?a.benef:''),desc:join('desc'),ref:join('ref'),estado,obra:'',sugerencia:join('obra'),fuente:join('fuente')})
+  }
+ }
+ return res.sort((a,b)=>b.fecha.localeCompare(a.fecha)||a.cheque.localeCompare(b.cheque))
+}
+function suggest(rows,obras){
+ const cat=obras.map(o=>({...o,key:norm(o.nombre)})).filter(o=>o.key.length>=18&&!/^sin obra/.test(o.key));
+ for(const r of rows){
+  if(r.estado!=='Conciliado'||r.obra)continue;
+  const s=' '+norm(r.desc)+' ',hits=cat.filter(o=>s.includes(' '+o.key+' ')||norm(r.sugerencia)===o.key);
+  if(hits.length===1)r.sugerencia=hits[0].codigo+' · '+hits[0].nombre;
+  if(hits.length>1)r.sugerencia='Varias coincidencias. Revisar expediente.'
+ }
+}
+
+const $=id=>document.getElementById(id),day=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date()),fmt=c=>'Q '+(c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}),msg=(s,bad=false)=>{$('msg').textContent=s;$('msg').className=bad?'bad':''},dt=d=>d.split('-').reverse().join('/');
+let rows=[],obras=[],files={},page=0,chosen,issue=[],uuid='',range='',child,token,interval,dirty=false;
+const refresh=()=>{uuid=crypto.randomUUID();dirty=true};
+function reset(){files={};$('c').value=$('b').value='';$('confirm').checked=false;$('state').textContent='';token=null;clearInterval(interval);$('auto').disabled=false}
+function period(a,b){reset();$('from').value=a;$('to').value=b}
+period(day.slice(0,4)+'-01-01',day);
+$('month').onclick=()=>period(day.slice(0,7)+'-01',day);$('year').onclick=()=>period(day.slice(0,4)+'-01-01',day);
+$('from').onchange=$('to').onchange=reset;
+function dates(){let a=$('from').value,b=$('to').value;if(!a||!b||a>b||b>day||a.slice(0,4)!==b.slice(0,4))throw Error('Revisá las fechas.');return [a,b]}
+function button(id,fn){$(id).onclick=async()=>{const el=$(id);el.disabled=true;try{await fn()}catch(e){msg(e.message,true)}finally{el.disabled=false}}}
+function book(tabs,name){const w=XLSX.utils.book_new();for(const [n,r] of tabs)XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet(r),n);XLSX.writeFile(w,name+'.xlsx')}
+button('tpl',()=>book([['Cheques',[['Fecha','No. Cheque','Monto','Expediente','Beneficiario','Descripción','Estado','Cuenta monetaria','No. Pago','Obra']]],['Boletín',[['F.APROB','OPERACIÓN BANCARIA','No. DOCTO BANCARIO','MONTO DÉBITO','DESCRIPCIÓN','BENEFICIARIO','No. PAGO','OPERACIÓN TESORERÍA','Cuenta corriente']]]],'Plantilla-Tesoreria'));
+function read(buf,k){
+ if(!window.XLSX)throw Error('No se cargó el lector de Excel. Revisá la conexión y recargá.');
+ if(!buf||buf.byteLength>20000000)throw Error('Elegí los dos Excel de hasta 20 MB.');
+ const w=XLSX.read(buf,{type:'array',cellDates:true,dateNF:'yyyy-mm-dd',cellHTML:false});
+ return parse(w.SheetNames.map(n=>[n,XLSX.utils.sheet_to_json(w.Sheets[n],{header:1,defval:'',raw:false,blankrows:true,dateNF:'yyyy-mm-dd'})]),k)
+}
+for(const k of ['c','b'])$(k).onchange=()=>{stopPair();delete files[k];$('confirm').checked=false;$('state').textContent=''};
+function install(data,a,b){
+ rows=data;range=a+' / '+b;obras=[];$('info').textContent='Cargá el catálogo para revisar las obras.';$('results').hidden=false;$('title').textContent='Del '+dt(a)+' al '+dt(b);$('mes').replaceChildren(new Option('Todos',''),...[...new Set(rows.map(r=>r.fecha.slice(0,7)))].sort().map(m=>new Option(m,m)));
+ $('q').value=$('mode').value=$('filter').value='';page=0;draw()
+}
+async function processFiles(automatic=false){
+ if(dirty&&!confirm('¿Reemplazar el cruce en pantalla sin guardar los cambios?'))return;
+ const [a,b]=dates();const buffers=await Promise.all(['c','b'].map(k=>files[k]||$(k).files[0]?.arrayBuffer()));
+ const c=read(buffers[0],'C'),l=read(buffers[1],'B'),data=cross(c,l,a,b,$('confirm').checked || (automatic===true && c.local && l.local && c.account && c.account===l.account));
+ if(!data.length)throw Error('No hay pagos en ese período.');
+ issue=[...c.issues,...l.issues];refresh();install(data,a,b);
+ msg('Leídos '+c.out.length+' registros de Cheques y '+l.out.length+' de Boletín. Otros movimientos excluidos: '+l.skip+'. '+(issue.length?'Revisá las filas omitidas en el Excel exportado.':'Revisá el detalle antes de guardar.'),!!issue.length);
+ if($('key').value)await catalog()
+}
+button('run',processFiles);
+const state=r=>r.estado!=='Conciliado'?'Por revisar':!r.obra?'Sin obra asignada':r.obra==='Sin obra aplicable'?r.obra:'Con obra';
+function view(){const q=norm($('q').value);return rows.filter(r=>r.fecha.startsWith($('mes').value)&&(!$('filter').value||state(r)===$('filter').value)&&(!q||norm(Object.values(r).join(' ')).includes(q)))}
+const sum=rs=>rs.reduce((a,r)=>a+r.cent,0);
+function groups(valid,key){
+ const g=new Map;for(const r of valid){const k=key==='mes'?r.fecha.slice(0,7):r[key]||'Sin identificar';if(key==='obra'&&state(r)!=='Con obra')continue;const z=g.get(k)||[k,0,0];z[1]++;z[2]+=r.cent;g.set(k,z)}
+ return [...g.values()].sort((a,b)=>b[2]-a[2])
+}
+function el(tag,s){const e=document.createElement(tag);e.textContent=s;return e}
+function draw(print=false){
+ const list=view(),valid=list.filter(r=>r.estado==='Conciliado'),linked=valid.filter(r=>state(r)==='Con obra'),key=$('mode').value;
+ $('stats').replaceChildren(...[['Cheques conciliados',valid.length],['Importe conciliado',fmt(sum(valid))],['Con obra confirmada',fmt(sum(linked))],['Filas con diferencias',list.length-valid.length]].map(([a,b])=>{let e=el('article',a);e.append(el('b',b));return e}));
+ $('notes').textContent=[$('mes').value,$('filter').value,$('q').value,issue.length?'Parcial · '+issue.length+' filas sin interpretar':'',key?'Agrupación por '+$('mode').selectedOptions[0].text:''].filter(Boolean).join(' · ');
+ const t=$('report');t.replaceChildren();const head=t.createTHead().insertRow();
+ for(const h of key?[$('mode').selectedOptions[0].text,'Cheques','Total']:['Fecha / Cheque','Beneficiario / Expediente','Débito','Obra / Descripción','Verificación'])head.append(el('th',h));
+ const body=t.createTBody(),data=key?groups(valid,key):list,max=Math.max(1,Math.ceil(data.length/40));page=Math.min(max-1,Math.max(0,page));$('page').textContent=(page+1)+' de '+max;
+ for(const r of print?data:data.slice(page*40,page*40+40)){
+  const tr=body.insertRow();if(key){for(const s of [r[0],r[1],fmt(r[2])])tr.insertCell().textContent=s;continue}
+  const cell=(s,n)=>{const td=tr.insertCell();td.append(el('b',s),el('small',n));return td};
+  cell(dt(r.fecha),'N.º '+r.cheque);cell(r.benef||'Sin beneficiario','Exp. '+(r.exp||'—')+' · Pago '+(r.pago||'—'));cell(fmt(r.cent),r.estado==='Conciliado'?'':'Excluido');
+  cell(r.obra||(r.sugerencia?'Propuesta · '+r.sugerencia:'Sin asignar'),r.desc);
+  const td=cell(r.estado,r.fuente),btn=el('button','Revisar');btn.className='link';btn.onclick=()=>inspect(r);td.append(btn)
+ }
+ if(!data.length)body.insertRow().insertCell().textContent='Sin resultados'
+}
+function inspect(r){
+ chosen=r;$('detail').textContent=['Cheque '+r.cheque+' · '+dt(r.fecha)+' · '+fmt(r.cent),r.benef,r.desc,'Expediente '+(r.exp||'—')+' · Pago '+(r.pago||'—')+' · Tesorería '+(r.ref||'—'),r.fuente,r.obra||r.sugerencia].join('\n');
+ $('edit').hidden=r.estado!=='Conciliado';const choices=obras.map(o=>o.codigo+' · '+o.nombre);
+ if(r.obra&&!choices.includes(r.obra)&&r.obra!=='Sin obra aplicable')choices.push(r.obra);
+ $('pick').replaceChildren(new Option('Pendiente',''),new Option('Sin obra aplicable'),...choices.map(v=>new Option(v,v)));$('pick').value=r.obra||(choices.includes(r.sugerencia)?r.sugerencia:'');$('dlg').showModal()
+}
+$('assign').onclick=()=>{chosen.obra=$('pick').value;refresh();draw();$('dlg').close();msg('Selección aplicada en pantalla. Guardá el cruce para conservarla.')};
+$('close').onclick=()=>$('dlg').close();
+for(const k of ['mes','filter','q','mode'])$(k).oninput=()=>{page=0;draw()};
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};
+window.onbeforeprint=()=>draw(true);window.onafterprint=()=>draw();$('pdf').onclick=()=>{draw(true);window.print()};
+button('exportar',()=>{
+ const data=view(),ok=data.filter(r=>r.estado==='Conciliado');
+ book([['Detalle',[['Fecha','Cheque','Monto Q','Pago','Expediente','Beneficiario','Concepto','Obra confirmada','Propuesta','Estado','Origen','Op. Tesorería'],...data.map(r=>[r.fecha,r.cheque,r.cent/100,r.pago,r.exp,r.benef,r.desc,r.obra,r.sugerencia,r.estado,r.fuente,r.ref])]],...['obra','benef','mes'].map((k,i)=>{let n=['Obra','Beneficiario','Mes'][i];return [n,[[n,'Cheques','Q conciliado'],...groups(ok,k).map(([a,b,c])=>[a,b,c/100])]]}),['Revisión',[['Filas omitidas'],...issue.map(s=>[s])]]],'Cheques-Obras-'+range.slice(-10))
+});
+async function api(action,values={}){
+ const key=$('key').value;if(!key)throw Error('Ingresá la clave de reportes en esta página.');
+ const response=await fetch('https://br-fragrant-dew-bduj2wj3-chequesobras.compute.c-8.us-east-2.aws.neon.tech/cruces',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({action,...values})});
+ const result=await response.json();if(!response.ok||!result.ok)throw Error(result.error||'No se confirmó la operación.');return result
+}
+async function catalog(){
+ if(!rows.length)throw Error('Primero cruzá o abrí una consulta.');
+ const data=rows,result=await api('catalogo',{hasta:range.slice(-10)});if(data!==rows)return;obras=result.obras;
+ $('info').textContent=obras.length?obras.length+' entradas presupuestarias al '+dt(obras[0].corte)+'. Revisá las propuestas por expediente.':'No hay corte de obras para este período.';
+ suggest(rows,obras);draw()
+}
+button('cat',catalog);
+button('save',async()=>{
+ if(!rows.length||issue.length)throw Error('Se requiere un cruce sin filas omitidas. Revisá el Excel.');
+ const [desde,hasta]=range.split(' / '),id=uuid;
+ const r=await api('guardar',{desde,hasta,filas:rows,solicitud:id});if(id!==uuid)return;
+ if(r.n!==rows.length)throw Error('El recuento de filas no coincide.');dirty=false;msg('Guardado y verificado en Neon · Consulta '+r.id+' · '+r.n+' filas.')
+});
+button('list',async()=>{const r=await api('lista');$('history').replaceChildren(...r.lista.map(z=>new Option('#'+z.id+' · '+dt(z.desde)+' – '+dt(z.hasta),z.id)));msg(r.lista.length+' consultas disponibles.')});
+button('load',async()=>{if(!$('history').value)throw Error('Elegí una consulta guardada.');if(dirty&&!confirm('¿Salir del cruce actual sin guardar?'))return;const r=await api('abrir',{id:$('history').value});issue=[];install(r.filas,r.desde,r.hasta);uuid=crypto.randomUUID();dirty=false;msg('Consulta recuperada de Neon.');await catalog()});
+
+const portal='https://sicoingl.minfin.gob.gt';
+function stopPair(){clearInterval(interval);token=null;$('auto').disabled=false}
+$('auto').onclick=()=>{
+ try{
+ const [from,to]=dates();if(from.slice(0,4)!==day.slice(0,4))throw Error('Para otro ejercicio usá archivos.');
+ reset();child=window.open(portal+'/presentacion/login/frmLoginNuevo.aspx','_blank');
+ if(!child)throw Error('Safari bloqueó la pestaña. Permití ventanas emergentes o usá los archivos.');
+ token=crypto.randomUUID();$('auto').disabled=true;const id=token;
+ msg('Iniciá sesión en SICOIN y autorizá el envío en el ayudante 2.5.0. Mantené las dos pestañas abiertas.');
+ interval=setInterval(()=>{if(child.closed){stopPair();msg('Se cerró SICOIN.',true);return}child.postMessage({type:'toto-pair',from,to,token:id},portal)},1200);
+ setTimeout(()=>{if(token===id){stopPair();msg('Sin respuesta. Revisá SICOIN antes de repetir o usá los archivos.',true)}},480000);
+ }catch(e){msg(e.message,true)}
+};
+window.addEventListener('message',async e=>{
+ const m=e.data;if(!token||e.source!==child||e.origin!==portal||m?.type!=='toto-pair-result'||m.token!==token)return;
+ clearInterval(interval);
+ if(m.error){stopPair();msg(m.error+' Podés completar los archivos manualmente.',true);return}
+ if(!['c','b'].includes(m.k)){msg('Preparando los dos reportes en SICOIN…');return}
+ if(!(m.bytes instanceof ArrayBuffer)||m.bytes.byteLength>20000000){stopPair();msg('Archivo inválido.',true);return}
+ files[m.k]=m.bytes;$('state').textContent=files.c&&files.b?'Ambos archivos recibidos':'Cheques recibido. Falta Boletín.';
+ if(files.c&&files.b){stopPair();try{await processFiles(true)}catch(err){msg(err.message,true)}}
+});
+
+</script></html>
