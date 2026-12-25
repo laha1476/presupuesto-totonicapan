@@ -2,21 +2,22 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f0f3f7;color:#162e46;font:16px/1.45 system-ui}main,header div{max-width:1250px;margin:auto;padding:20px}header{background:#122f50;color:white;border-bottom:4px solid #e2b85f}h1{font: bold 32px Georgia;margin:8px 0}header a{color:#fff}small{font-size:13px}section,details{background:white;border:1px solid #d7dfe6;border-radius:14px;padding:16px;margin-bottom:14px}summary,h2{font-size:18px;font-weight:700;cursor:pointer;margin:0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:12px 0}input,button,select{max-width:100%;font:inherit;color:inherit;padding:10px;border:1px solid #bac9d6;border-radius:9px;background:white;margin:4px 0}label{display:block;font-size:15px;font-weight:600}label input:not([type=checkbox]),label select{display:block;width:100%}button{cursor:pointer;font-size:15px;font-weight:650}.go{background:#1456a0;color:white;border-color:#1456a0}button:disabled{opacity:.5}#msg{padding:12px;background:#e2edf9;border-radius:8px}#msg.bad{color:#882919;background:#ffe8df}.grid article{background:#eff5fa;border-radius:10px;padding:14px}article b{display:block;font-size:21px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;vertical-align:top;padding:11px 8px;border-bottom:1px solid #dae2ea;overflow-wrap:anywhere}th{background:#18395c;color:white}td:nth-child(3){text-align:right;white-space:nowrap}td small{display:block;color:#586b80}tr:nth-child(even){background:#f7f9fb}.scroll{overflow:auto}#report{min-width:780px}dialog{width:min(600px,94vw);border:none;border-radius:14px;color:inherit}dialog::backdrop{background:#132c47aa}#detail{white-space:pre-wrap;overflow-wrap:anywhere}#key{width:215px}a{color:#1656a0}button.link{border:none;text-decoration:underline;color:#1456a0;padding:0;background:transparent}
 @media print{.no,details,dialog,header a,button,#msg{display:none!important}body,header,section,th{background:white;color:black;padding:0;border:0}main,header div{padding:0}#report{min-width:0;font-size:10px}.scroll{overflow:visible}tr{break-inside:avoid}small,td small{font-size:10px}td,th{padding:5px}@page{size:landscape;margin:10mm}}
-</style>
-<header><div><small>MUNICIPALIDAD DE TOTONICAPÁN &nbsp; / &nbsp; TESORERÍA</small><h1>Cheques y pagos por obra</h1><a href="./">Volver al tablero</a> · <a href="./Tesoreria-2.5.3.user.js" download>Ayudante de Safari 2.5.3</a></div></header>
+input[type=date]{-webkit-appearance:none;min-width:0;max-width:100%;box-sizing:border-box}.grid>*{min-width:0}input[type=checkbox]{width:auto}</style>
+<header><div><small>MUNICIPALIDAD DE TOTONICAPÁN &nbsp; / &nbsp; TESORERÍA</small><h1>Cheques y pagos por obra</h1><a href="./">Volver al tablero</a> · <a href="./Tesoreria-2.5.4.user.js" download>Ayudante de Safari 2.5.4</a></div></header>
 <main>
 <section class=no><h2>1 &nbsp; Consultar el período</h2><div class=grid><label>Desde<input id=from type=date></label><label>Hasta<input id=to type=date></label><div><button id=month>Este mes</button> <button id=year>Año a hoy</button></div></div>
-<button id=auto class=go>Obtener ambos Excel de SICOIN</button>
-<details style="margin:10px 0"><summary>Usar archivos de SICOIN</summary>En Tesorería → Reportes exportá estos dos listados en Excel con el mismo período y cuenta. Si los títulos son distintos, adaptá una copia a la plantilla.
+<label><input type=checkbox id=autosave> Guardar automáticamente el cruce en Neon con la clave de reportes</label>
+<button id=auto class=go>Actualizar Cheques y Boletín</button>
+<details style="margin:10px 0"><summary>Usar archivos de SICOIN</summary>En Tesorería → Reportes exportá estos dos listados en Excel con el mismo período y cuenta. Los dos XLS originales se reconocen en cualquier orden.
 <div class=grid><label>Listado de cheques con expediente<input id=c type=file accept=".xls,.xlsx,.csv"></label><label>Boletín de Caja Movimiento Diario por Cuenta Corriente<input id=b type=file accept=".xls,.xlsx,.csv"></label></div><button id=tpl>Descargar plantilla Excel</button></details>
-<label><input type=checkbox id=confirm> Verifiqué que ambos listados corresponden a Totonicapán, la misma Cuenta Única del Tesoro y el período indicado.</label>
+<label><input type=checkbox id=confirm> Solo para archivos sin encabezado oficial · Verifiqué que ambos listados corresponden a Totonicapán, la misma Cuenta Única del Tesoro y el período indicado.</label>
 <button class=go id=run>Cruzar archivos</button> <span id=state></span>
 </section>
 <section class=no><h2>2 &nbsp; Obras y consultas en Neon</h2>
 <input id=key type=password placeholder="Clave de reportes" aria-label="Clave de reportes" autocomplete=off> <button id=cat>Buscar obras del presupuesto</button> <button id=save>Guardar cruce</button> <button id=list>Ver guardados</button> <select id=history aria-label="Consulta guardada"><option value="">Elegir consulta</option></select> <button id=load>Abrir</button>
 <br><small id=info>La clave se usa solo al consultar o guardar. Cada guardado crea una copia independiente del presupuesto.</small></section>
 <p id=msg role=status>Elegí dos archivos o iniciá la consulta con el ayudante de Safari.</p>
-<section id=results hidden><h2 id=title></h2><div class="grid no"><label>Cheque, obra, concepto o proveedor<input id=q type=search placeholder="Buscar…"></label><label>Mes<select id=mes></select></label><label>Estado<select id=filter><option value="">Todos</option><option>Con obra</option><option>Sin obra asignada</option><option>Por revisar</option><option>Sin obra aplicable</option></select></label><label>Agrupar por<select id=mode><option value="">Detalle</option><option value="obra">Obra confirmada</option><option value="benef">Beneficiario</option><option value="mes">Mes</option></select></label></div>
+<section id=results hidden><h2 id=title></h2><div class="grid no"><label>Cheque, obra, concepto o proveedor<input id=q type=search placeholder="Buscar…"></label><label>Mes<select id=mes></select></label><label>Estado<select id=filter><option value="">Todos</option><option>Con obra</option><option>Sin obra asignada</option><option>Por revisar</option><option>Anulado</option><option>Sin obra aplicable</option></select></label><label>Agrupar por<select id=mode><option value="">Detalle</option><option value="obra">Obra confirmada</option><option value="benef">Beneficiario</option><option value="mes">Mes</option></select></label></div>
 <div class=grid id=stats></div>
 <p id=notes></p><div class=no><button id=exportar class=go>Exportar Excel</button> <button id=pdf>Imprimir / PDF</button></div>
 <div class=scroll><table id=report></table></div>
@@ -43,7 +44,39 @@ function header(r){
  let h={};r.forEach((v,i)=>{for(const [k,a] of Object.entries(aliases))if(a.split('|').includes(compact(v))&&h[k]==null)h[k]=i});return h
 }
 const numberId=v=>String(v??'').trim().replace(/\.00?$/,'').replace(/^(\d{1,3}(?:,\d{3})+)$/,m=>m.replaceAll(',','')).replace(/^0+(?=\d)/,'');
+function treasurySheet(sheets,kind){
+ const ledger=kind==='B',sheet=sheets[0]?.[0],rows=sheets[0]?.[1]||[];
+ const cells=r=>r.map(x=>String(x??'').trim()).filter(Boolean);
+ const text=rows.slice(0,23).map(r=>cells(r).join(' ')).join('\n'),head=norm(text);
+ const C=head.includes('listado de cheques con expediente'),B=head.includes('boletin de caja movimiento diario por cuenta corriente');
+ if(!C&&!B)return null;
+ if(sheets.length!==1||C===B||ledger!==B)throw Error('Revisá el orden de los Excel. Se espera '+(ledger?'Boletín':'Cheques')+'.');
+ const name=ledger?'Boletín':'Cheques';
+ const account=head.match(/\bcuenta (?:corriente )?(\d{6,20}) cuenta unica del tesoro municipalidad de totonicapan\b/)?.[1];
+ const date=text.match(/(?:Del|Fecha de)\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{4})\s+al\s*:?\s*(\d{1,2}\/\d{1,2}\/\d{4})/i);
+ if(!account||!head.includes('banco de desarrollo rural')||!head.includes('clasificacion institucional 12100801')||!date)throw Error(name+' · No se verificaron la entidad, el banco, la cuenta y las fechas.');
+ const start=rows.findIndex(r=>ledger?compact(r.join(' ')).includes('faprobcreg')&&compact(r.join(' ')).includes('montodebito'):compact(r.join(' ')).includes('numerodechequefechaemisionestadobeneficiariomontodelchequeexpediente'));
+ if(start<0||ledger&&!head.includes('operacion bancaria no docto bancario'))throw Error(name+' · Los títulos cambiaron. No se guardó el cruce.');
+ const out=[],issues=[];let skip=0;
+ for(let n=start+1;n<rows.length;n++){
+  const r=cells(rows[n]),fuente=kind+' · '+sheet+' · '+(n+1);
+  if(!r.length||r.length===1&&(/^\d+$/.test(r[0])||/^ruta:/i.test(r[0])))continue;
+  if(ledger&&/^(banco|cuenta corriente|total|saldo)\b/.test(norm(r[0]))){
+   if(/^cuenta corriente/.test(norm(r[0]))&&!norm(r[0]).includes('cuenta corriente '+account+' '))throw Error('El Boletín contiene otra cuenta.');
+   continue
+  }
+  if(ledger&&dateOf(r[0])&&/^(notas de debito|notas de credito|depositos)$/.test(norm(r[3]))){skip++;continue}
+  const invalid=()=>issues.push(fuente+' · revisar estructura, estado o importe');
+  if(ledger?(r.length!==10||norm(r[3])!=='cheques'||money(r[9])!==0):(r.length!==7||!['impreso','entregado','anulado'].includes(norm(r[2])))){invalid();continue}
+  const fecha=dateOf(r[ledger?0:1]),cent=money(r[ledger?8:4]),cheque=numberId(r[ledger?4:0]);
+  if(!fecha||cent===null||!/^\d{1,24}$/.test(cheque)){invalid();continue}
+  out.push({fecha,cent,cheque,estado:ledger?'':r[2],benef:ledger?r[7].replace(/^NIT\s*:\s*\S+\s*-\s*/i,''):r[3],desc:ledger?r[6]:r[2]+' · '+r[6],exp:ledger?'':r[5],pago:ledger?r[2]:'',ref:ledger?numberId(r[5]):'',obra:'',fuente,acc:account})
+ }
+ if(!out.length)throw Error(name+' · No hay registros verificables.');
+ return {out,issues,skip,account,local:true,period:[dateOf(date[1]),dateOf(date[2])]}
+}
 function parse(sheets,kind){
+ const report=treasurySheet(sheets,kind);if(report)return report;
  const ledger=kind==='B',out=[],issues=[],accounts=new Set();let headings=0,local=false,skip=0;
  for(const [sheet,rows] of sheets){
   let map=null,account='';
@@ -74,6 +107,7 @@ function parse(sheets,kind){
 }
 function cross(c,b,from,to,confirmed){
  if(!dateOf(from)||!dateOf(to)||from>to||from.slice(0,4)!==to.slice(0,4))throw Error('Revisá el intervalo del mismo ejercicio.');
+ if(c.period&&b.period&&c.period.join('/')!==b.period.join('/'))throw Error('Los archivos tienen períodos distintos.');
  if(c.account&&b.account&&c.account!==b.account)throw Error('Las cuentas bancarias son distintas.');
  if(!confirmed)throw Error('Confirmá entidad, cuenta y período en los dos archivos.');
  const group=rows=>{let m=new Map;for(const r of rows){const id=r.fecha.slice(0,4)+'/'+r.cheque;if(!m.has(id))m.set(id,[]);m.get(id).push(r)}return m};
@@ -83,10 +117,14 @@ function cross(c,b,from,to,confirmed){
   if(![...x,...y].some(q=>q.fecha>=from&&q.fecha<=to))continue;
   let estado=x.length>1||y.length>1?'Duplicado o desglose':!a?'Solo boletín':!z?'Solo cheques':a.cent!==z.cent?'Importe distinto':a.fecha!==z.fecha?'Fecha distinta':a.pago&&z.pago&&numberId(a.pago)!==numberId(z.pago)?'Pago distinto':'Conciliado';
   if([...x,...y].some(q=>/anulad|reversad|cancelado|invalidado/.test(norm(q.estado+' '+q.desc))))estado='Revisar anulación';
-  const base=estado==='Conciliado'?[a,z]:[...x,...y];
-  for(const t of estado==='Conciliado'?[r]:base){
+  if(estado==='Conciliado'&&a.benef&&z.benef&&compact(a.benef)!==compact(z.benef))estado='Beneficiario distinto';
+  const annul=estado==='Revisar anulación'&&x.length===1&&y.length===1&&a.cent===z.cent&&a.fecha===z.fecha&&norm(a.estado)==='anulado';
+  if(annul)estado='Anulado';
+  if(a?.cheque==='0'&&x.every(t=>norm(t.estado)==='anulado'))estado='Anulado sin número';
+  const base=estado==='Conciliado'||annul?[a,z]:[...x,...y];
+  for(const t of estado==='Conciliado'||annul?[r]:base){
    if(t.fecha<from||t.fecha>to)continue;
-   const rs=estado==='Conciliado'?base:[t],join=k=>[...new Set(rs.map(q=>q[k]).filter(Boolean))].join(' · ');
+   const rs=estado==='Conciliado'||annul?base:[t],join=k=>[...new Set(rs.map(q=>q[k]).filter(Boolean))].join(' · ');
    const same=estado==='Conciliado';
    res.push({fecha:t.fecha,cheque:t.cheque,cent:t.cent,pago:t.pago||(same?a.pago:''),exp:join('exp'),benef:t.benef||(same?a.benef:''),desc:join('desc'),ref:join('ref'),estado,obra:'',sugerencia:join('obra'),fuente:join('fuente')})
   }
@@ -121,7 +159,7 @@ function read(buf,k){
  const w=XLSX.read(buf,{type:'array',cellDates:true,dateNF:'yyyy-mm-dd',cellHTML:false});
  return parse(w.SheetNames.map(n=>[n,XLSX.utils.sheet_to_json(w.Sheets[n],{header:1,defval:'',raw:false,blankrows:true,dateNF:'yyyy-mm-dd'})]),k)
 }
-for(const k of ['c','b'])$(k).onchange=()=>{stopPair();delete files[k];$('confirm').checked=false;$('state').textContent=''};
+for(const k of ['c','b'])$(k).onchange=()=>{stopPair();delete files[k];$('confirm').checked=false;$('state').textContent='';if(['c','b'].every(i=>files[i]||$(i).files.length))$('run').click()};
 function install(data,a,b){
  rows=data;range=a+' / '+b;obras=[];$('info').textContent='Cargá el catálogo para revisar las obras.';$('results').hidden=false;$('title').textContent='Del '+dt(a)+' al '+dt(b);$('mes').replaceChildren(new Option('Todos',''),...[...new Set(rows.map(r=>r.fecha.slice(0,7)))].sort().map(m=>new Option(m,m)));
  $('q').value=$('mode').value=$('filter').value='';page=0;draw()
@@ -129,14 +167,20 @@ function install(data,a,b){
 async function processFiles(automatic=false){
  if(dirty&&!confirm('¿Reemplazar el cruce en pantalla sin guardar los cambios?'))return;
  const [a,b]=dates();const buffers=await Promise.all(['c','b'].map(k=>files[k]||$(k).files[0]?.arrayBuffer()));
- const c=read(buffers[0],'C'),l=read(buffers[1],'B'),data=cross(c,l,a,b,$('confirm').checked || (automatic===true && c.local && l.local && c.account && c.account===l.account));
+ let c,l;
+ try{c=read(buffers[0],'C');l=read(buffers[1],'B')}catch(e){if(!e.message.includes('orden de los Excel'))throw e;c=read(buffers[1],'C');l=read(buffers[0],'B')}
+ const verified=!!(c.period&&l.period&&c.account&&c.account===l.account&&c.period.join('/')===l.period.join('/'));
+ if(verified&&c.period.join('/')!==a+'/'+b)throw Error('Los archivos cubren del '+dt(c.period[0])+' al '+dt(c.period[1])+'. Ajustá las fechas y tocá Cruzar archivos.');
+ const data=cross(c,l,a,b,verified||$('confirm').checked);
  if(!data.length)throw Error('No hay pagos en ese período.');
+ if(verified)$('state').textContent='Entidad, cuenta y fechas verificadas';
  issue=[...c.issues,...l.issues];refresh();install(data,a,b);
  msg('Leídos '+c.out.length+' registros de Cheques y '+l.out.length+' de Boletín. Otros movimientos excluidos: '+l.skip+'. '+(issue.length?'Revisá las filas omitidas en el Excel exportado.':'Revisá el detalle antes de guardar.'),!!issue.length);
- if($('key').value)await catalog()
+ if($('key').value){await catalog();if(automatic===true&&verified&&!issue.length&&$('autosave').checked)await saveCross()}
+ $('results').scrollIntoView({block:'start'})
 }
 button('run',processFiles);
-const state=r=>r.estado!=='Conciliado'?'Por revisar':!r.obra?'Sin obra asignada':r.obra==='Sin obra aplicable'?r.obra:'Con obra';
+const state=r=>r.estado.startsWith('Anulado')?'Anulado':r.estado!=='Conciliado'?'Por revisar':!r.obra?'Sin obra asignada':r.obra==='Sin obra aplicable'?r.obra:'Con obra';
 function view(){const q=norm($('q').value);return rows.filter(r=>r.fecha.startsWith($('mes').value)&&(!$('filter').value||state(r)===$('filter').value)&&(!q||norm(Object.values(r).join(' ')).includes(q)))}
 const sum=rs=>rs.reduce((a,r)=>a+r.cent,0);
 function groups(valid,key){
@@ -146,7 +190,7 @@ function groups(valid,key){
 function el(tag,s){const e=document.createElement(tag);e.textContent=s;return e}
 function draw(print=false){
  const list=view(),valid=list.filter(r=>r.estado==='Conciliado'),linked=valid.filter(r=>state(r)==='Con obra'),key=$('mode').value;
- $('stats').replaceChildren(...[['Cheques conciliados',valid.length],['Importe conciliado',fmt(sum(valid))],['Con obra confirmada',fmt(sum(linked))],['Filas con diferencias',list.length-valid.length]].map(([a,b])=>{let e=el('article',a);e.append(el('b',b));return e}));
+ $('stats').replaceChildren(...[['Cheques conciliados',valid.length],['Importe conciliado',fmt(sum(valid))],['Con obra confirmada',fmt(sum(linked))],['Filas excluidas',list.length-valid.length]].map(([a,b])=>{let e=el('article',a);e.append(el('b',b));return e}));
  $('notes').textContent=[$('mes').value,$('filter').value,$('q').value,issue.length?'Parcial · '+issue.length+' filas sin interpretar':'',key?'Agrupación por '+$('mode').selectedOptions[0].text:''].filter(Boolean).join(' · ');
  const t=$('report');t.replaceChildren();const head=t.createTHead().insertRow();
  for(const h of key?[$('mode').selectedOptions[0].text,'Cheques','Total']:['Fecha / Cheque','Beneficiario / Expediente','Débito','Obra / Descripción','Verificación'])head.append(el('th',h));
@@ -187,12 +231,13 @@ async function catalog(){
  suggest(rows,obras);draw()
 }
 button('cat',catalog);
-button('save',async()=>{
+async function saveCross(){
  if(!rows.length||issue.length)throw Error('Se requiere un cruce sin filas omitidas. Revisá el Excel.');
  const [desde,hasta]=range.split(' / '),id=uuid;
  const r=await api('guardar',{desde,hasta,filas:rows,solicitud:id});if(id!==uuid)return;
  if(r.n!==rows.length)throw Error('El recuento de filas no coincide.');dirty=false;msg('Guardado y verificado en Neon · Consulta '+r.id+' · '+r.n+' filas.')
-});
+}
+button('save',saveCross);
 button('list',async()=>{const r=await api('lista');$('history').replaceChildren(...r.lista.map(z=>new Option('#'+z.id+' · '+dt(z.desde)+' – '+dt(z.hasta),z.id)));msg(r.lista.length+' consultas disponibles.')});
 button('load',async()=>{if(!$('history').value)throw Error('Elegí una consulta guardada.');if(dirty&&!confirm('¿Salir del cruce actual sin guardar?'))return;const r=await api('abrir',{id:$('history').value});issue=[];install(r.filas,r.desde,r.hasta);uuid=crypto.randomUUID();dirty=false;msg('Consulta recuperada de Neon.');await catalog()});
 
@@ -200,11 +245,12 @@ const portal='https://sicoingl.minfin.gob.gt';
 function stopPair(){clearInterval(interval);token=null;$('auto').disabled=false}
 $('auto').onclick=()=>{
  try{
+ if($('autosave').checked&&!$('key').value){$('key').focus();throw Error('Ingresá la clave de reportes para guardar automáticamente.')}
  const [from,to]=dates();if(from.slice(0,4)!==day.slice(0,4))throw Error('Para otro ejercicio usá archivos.');
  reset();child=window.open(portal+'/presentacion/login/frmLoginNuevo.aspx','_blank');
  if(!child)throw Error('Safari bloqueó la pestaña. Permití ventanas emergentes o usá los archivos.');
  token=crypto.randomUUID();$('auto').disabled=true;const id=token;
- msg('Iniciá sesión en SICOIN y autorizá el envío en el ayudante 2.5.3. Mantené las dos pestañas abiertas.');
+ msg('Iniciá sesión en SICOIN y autorizá el envío en el ayudante 2.5.4. Mantené las dos pestañas abiertas.');
  interval=setInterval(()=>{if(child.closed){stopPair();msg('Se cerró SICOIN.',true);return}child.postMessage({type:'toto-pair',from,to,token:id},portal)},1200);
  setTimeout(()=>{if(token===id){stopPair();msg('Sin respuesta. Revisá SICOIN antes de repetir o usá los archivos.',true)}},900000);
  }catch(e){msg(e.message,true)}
