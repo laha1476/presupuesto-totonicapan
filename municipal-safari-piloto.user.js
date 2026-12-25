@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.3.9
-// @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica registros. En Ingresos graba los filtros del reporte.
+// @version      2.5.0
+// @description  Incluye Cheques en PDF o Excel. Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica registros. En Ingresos graba los filtros del reporte.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
 // @run-at       document-end
@@ -10,7 +10,7 @@
 // ==/UserScript==
 (()=>{
 'use strict';
-const VERSION='2.3.9';
+const VERSION='2.5.0';
 if(window!==top||document.getElementById('totoReportes'))return;
 const normal=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
 const routes=[
@@ -380,7 +380,8 @@ const profiles=[
  {name:'Egresos del ejercicio',kind:'expenses',entry:'/presentacion/reportes/frmEjecucionEgresosEjercicio.aspx?ID=00819812',form:'frmEjecucionEgresosEjercicio.aspx',prepare:'Preparar Excel de egresos del ejercicio',download:'Generar Excel de egresos del ejercicio'},
  {name:'CODEDE',kind:'accounts',entry:'/presentacion/general/frmMantenimiento.aspx?ID=00814267',reportID:'00814610',prepare:'Abrir cuentas escriturales',download:'Exportar cuentas escriturales para Excel (CSV)'}
 ];
-const currentProfile=()=>profiles[sel.selectedIndex];
+const chequeProfile={name:'Cheques',kind:'checks'};
+const currentProfile=()=>sel.value==='cheques'?chequeProfile:profiles[sel.selectedIndex];
 const currentDay=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
 const toDMY=s=>s.split('-').reverse().join('/');
 const rangeBox=document.createElement('div');
@@ -891,6 +892,7 @@ window.addEventListener('message',event=>{
  const data=event.data;
  if(event.origin!==appOrigin||event.source!==window.opener||data?.type!=='toto-report-request'||!/^[a-f0-9]{32}$/.test(data.token||''))return;
  if(actionBusy||transferBusy)return;
+ if(sel.value==="cheques")return;
  const index=profiles.findIndex(p=>p.name===data.reportType);if(index<0)return;
  if(data.automatic===true){try{verify()}catch{event.source.postMessage({type:'toto-report-stage',token:data.token,message:'Esperando una sesión de Totonicapán y el ejercicio actual. Iniciá sesión en SICOIN.'},appOrigin);return;}}
  if(appRequest?.token===data.token){replyReport('toto-report-ready');return;}
@@ -922,12 +924,12 @@ function dynamicPrintURL(d){
 }
 async function requestSelectedXls(p,d){
  if(p.importable)return requestXls(transferDates());
- validateNative(p,d);
+ if(p.kind!=='pair')validateNative(p,d);
  let action,body,method;
  if(p.kind==='dynamic'){
   action=dynamicPrintURL(d);method='GET';
  }else{
-  const button=d.getElementById(p.kind==='expenses'?'grabar':'sbtContinuar'),form=button?.form;
+  const button=p.kind==='pair'?p.button:d.getElementById(p.kind==='expenses'?'grabar':'sbtContinuar'),form=button?.form;
   if(!form||!['image','submit'].includes(button.type)||button.disabled||form.method.toLowerCase()!=='post'||form.enctype!=='application/x-www-form-urlencoded')throw Error('Este reporte requiere completar su impresión original en SICOIN. No se generó ni se trasladó un archivo.');
   if(p.kind==='parameters')action=parameterPrintURL(p,d,button,form);
   else{
@@ -941,7 +943,7 @@ async function requestSelectedXls(p,d){
   else if(button.type==='image'){body.set(button.name+'.x','1');body.set(button.name+'.y','1');}else body.set(button.name,button.value);
   method='POST';
  }
- const key=printKey(p,d);
+ const key=p.kind==='pair'?p.once:printKey(p,d);
  if(sessionStorage.getItem(key))throw Error('Este reporte ya se solicitó. No se repetirá automáticamente; revisá la descarga o el resultado anterior.');
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);sessionStorage.setItem(key,'requested');
  try{
@@ -1013,8 +1015,246 @@ const extrasTitle=document.createElement('summary');extrasTitle.textContent='Opc
 help.after(extras);
 for(const control of [nav,excel,generateButton,downloadButton,fileButton,sendFileButton,saveAccountsButton,exportListButton,reportLibrary,updateReportButton,movePanel,diagnose,diagnosticBox,copyDiagnostic])extras.append(control);
 status.setAttribute('aria-live','polite');
+let fetchingLedger=false;
+const pairTitle=()=>fetchingLedger?'boletin de caja movimiento diario por cuenta corriente':'listado de cheques con expediente';
+async function showCheckMenu(){
+ const heading=docs().find(d=>/\/menu\/heading[.]aspx$/i.test(d.location.pathname));
+ const frame=heading?.getElementById('MenuNavegacion');
+ if(!frame)throw Error('Abrí Tesorería → Reportes → Listado de cheques con expediente.');
+ sayCheck('Cheques · Abriendo el menú de SICOIN…');
+ const path=['Gobiernos locales','Tesoreria','Reportes'];
+ const isOpen=()=>{
+  const layer=heading.getElementById('Menu');
+  return layer?.style?.visibility?layer.style.visibility==='visible':visible(frame);
+ };
+ let opens=0,closed=0,step=0,last=null,count=0,reason='El menú no respondió.';
+ const deadline=Date.now()+40000;
+ while(Date.now()<deadline){
+  await wait(200);
+  if(!isOpen()){
+   last=null;count=0;step=0;
+   reason='El menú de SICOIN sigue cerrado.';
+   const show=heading.querySelector('#CapaVer img');
+   if(show&&visible(show)&&opens<2&&++closed>=(opens?8:2)){
+    opens++;closed=0;show.click();
+   }
+   continue;
+  }
+  closed=0;
+  const menu=frame.contentDocument;
+  if(!menu||menu.readyState==='loading'||!menu.body){
+   reason='El contenido del menú no terminó de cargar.';continue;
+  }
+  if(/just a moment|performing security verification|verify you are human/i.test(menu.title+' '+menu.body.innerText))
+   throw Error('SICOIN pide verificar el acceso dentro del menú. Completá la verificación antes de actualizar.');
+  if(/403.{0,5}forbidden|access is denied|error no controlado del sistema/i.test(menu.body.innerText))
+   throw Error('SICOIN devolvió un error al abrir el menú. No se solicitaron filtros.');
+  const links=[...menu.querySelectorAll('a[id^="itemTextLink"]')].filter(e=>visible(e)&&normal(e.textContent)===pairTitle());
+  let target=null;
+  if(links.length===1)target=links[0];
+  else{
+   const folders=[...menu.querySelectorAll('div[id^="folder"]')].filter(e=>visible(e)&&e.querySelector('img[id^="nodeIcon"]'));
+   let start=0,level=null;
+   for(let i=0;i<=step&&i<path.length;i++){
+    const candidates=[];
+    for(let j=start;j<folders.length;j++){
+     const row=folders[j],depth=row.querySelector('tr')?.cells.length;
+     if(level!==null&&depth<=level)break;
+     if((level===null||depth===level+1)&&normal(row.textContent)===normal(path[i]))candidates.push({row,depth,j});
+    }
+    if(candidates.length!==1){
+     reason=folders.length?'No se encontró una carpeta única para '+path[i]+'.':'El menú se abrió, pero no mostró carpetas desplegables.';
+     break;
+    }
+    const {row,depth,j}=candidates[0];level=depth;start=j+1;
+    if(i===step)target=row.querySelector('img[id^="nodeIcon"]');
+   }
+  }
+  if(!target){last=null;count=0;continue}
+  count=target===last?count+1:1;last=target;
+  if(count<4)continue;
+  if(target===links[0]){verify();target.click();return;}
+  if(!/\/(plus|minus)/i.test(target.src))throw Error('No se reconoce el botón de '+path[step]+'.');
+  if(/\/plus/i.test(target.src)){
+   const link=target.closest('a');
+   if(!link)throw Error('Falta el control para desplegar '+path[step]+'.');
+   sayCheck('Cheques · Abriendo '+path[step]+'…');
+   link.click();
+  }
+  step++;last=null;count=0;
+  reason='No se desplegó '+(path[step]||'el reporte de Cheques')+'.';
+ }
+ throw Error(reason+' No se grabaron filtros.');
+}
+sel.add(new Option('Cheques','cheques'));
+const checkBox=document.createElement('fieldset');
+checkBox.style.cssText='margin:8px 0 0;padding:0;min-width:0;border:0';
+checkBox.innerHTML='<label>Período<select id="ch-period"></select></label><label>Desde <input type="date"></label><label>Hasta <input type="date"></label><label>Formato<select><option value="pdf">PDF para imprimir</option><option value="excel">Excel</option></select></label><button type="button" hidden>Ya recibí el listado</button><button type="button" hidden>Reintentar si no llegó</button>';
+rangeBox.before(checkBox);
+const [period,fmt]=checkBox.querySelectorAll('select'),[start,end]=checkBox.querySelectorAll('input'),[done,retry]=checkBox.querySelectorAll('button');
+const sayCheck=m=>status.textContent=m;
+const markKey='toto.cheques.12100801.tesoro.inicial.v1';
+let completed=false,readyCheck=null,pendingCheck=false,checkYear='';
+try{completed=!!localStorage.getItem(markKey)}catch{}
+for(const field of [start,end]){
+ field.style.cssText='display:block;box-sizing:border-box;max-width:100%;width:100%;font:16px system-ui;padding:6px;margin:4px 0;border:0;border-radius:7px';
+}
+function resetChecks(){
+ const day=currentDay();checkYear=day.slice(0,4);
+ period.replaceChildren();
+ if(!completed)period.add(new Option('Primera vez · enero a hoy','first'));
+ else period.add(new Option('Elegí un mes o rango',''));
+ for(let m=+day.slice(5,7);m>0;m--){
+  const month=checkYear+'-'+String(m).padStart(2,'0');
+  const name=new Intl.DateTimeFormat('es-GT',{month:'long',timeZone:'UTC'}).format(new Date(month+'-01T12:00Z'));
+  period.add(new Option(name+(day.startsWith(month)?' hasta hoy':''),month));
+ }
+ period.add(new Option('Fechas personalizadas','custom'));
+ changePeriod();
+}
+function changePeriod(){
+ const day=currentDay(),v=period.value,month=v==='first'?checkYear+'-01':v;
+ for(const field of [start,end]){field.min=checkYear+'-01-01';field.max=day;field.disabled=v!=='custom'}
+ start.value=!v||v==='custom'?'':month+'-01';
+ end.value=!start.value?'':v==='first'||day.startsWith(month)?day:new Date(Date.UTC(+checkYear,+month.slice(5),0)).toISOString().slice(0,10);
+ readyCheck=null;
+}
+function showCheckState(){
+ primary.hidden=pendingCheck;done.hidden=retry.hidden=!pendingCheck;
+ primary.textContent=readyCheck?(fmt.value==='pdf'?'Imprimir listado PDF':'Solicitar Excel'):'Preparar Cheques';
+ help.textContent=pendingCheck?'Confirmá cuando veás el archivo. Si no llegó, revisá las ventanas de Safari antes de reintentar.':'Banrural · Cuenta Única del Tesoro. Se usa la impresora de SICOIN. El archivo queda en Safari, sin envío a Neon.';
+}
+resetChecks();
+period.onchange=()=>{changePeriod();sayCheck('Revisá las fechas.');showCheckState()};
+for(const field of [start,end,fmt])field.onchange=()=>{readyCheck=null;showCheckState()};
+sel.addEventListener('change',()=>{
+ if(sel.value!=='cheques'){primary.hidden=false;readyCheck=null;return}
+ if(!pendingCheck)resetChecks();
+ sayCheck(pendingCheck?'Solicitud enviada. Verificá el archivo.':completed?'Elegí el mes o las fechas.':'Primera consulta del ejercicio hasta hoy.');showCheckState()
+});
+function finishCheck(received){
+ if(!pendingCheck)return;
+ const initial=period.value==='first';
+ pendingCheck=false;readyCheck=null;checkBox.disabled=false;period.disabled=fmt.disabled=false;start.disabled=end.disabled=period.value!=="custom";
+ let msg=received?'Recepción confirmada por vos. Elegí otro período.':'Podés preparar otra solicitud.';
+ if(received&&initial){
+  completed=true;try{localStorage.setItem(markKey,'1')}catch{msg='Confirmado solo en esta pestaña. Safari no permitió recordar la preferencia.'}
+ }
+ if(received)resetChecks();
+ sayCheck(msg);showCheckState();
+}
+done.onclick=()=>finishCheck(true);
+retry.onclick=()=>{if(confirm('¿Confirmás que no recibiste el archivo? No se imprimirá hasta que lo solicités.'))finishCheck(false)};
+function checkDoc(){
+ const hits=docs().filter(d=>d.readyState==='complete'&&!d.querySelector('input[type=password]')&&
+ [...d.querySelectorAll('td,th,h1,h2,h3,span,div,strong,b,font,caption')].some(e=>normal(e.innerText)===pairTitle()&&visible(e)));
+ if(hits.length>1)throw Error('Hay dos listados abiertos. Dejá solo uno.');
+ return hits[0]
+}
+function checkFields(d){
+ const get=(label,selector)=>{
+  const found=[...d.querySelectorAll('tr')].filter(row=>[...row.cells].some(c=>label.test(normal(c.innerText).replace(/\s*:$/,'')))).flatMap(row=>[...row.querySelectorAll(selector)].filter(e=>visible(e)&&e.closest('tr')===row));
+  if(found.length!==1)throw Error('No pude identificar el campo '+label.source+'. No se imprimió.');
+  return found[0]
+ };
+ const input='input[type=text],input:not([type]),input[type=date],input[type=number]';
+ const radios=[...d.querySelectorAll('input[type=radio]')].filter(visible);
+ const radio=radios.filter(e=>[e.value,e.id,e.labels?.[0]?.innerText,e.nextSibling?.textContent].some(x=>normal(x)===fmt.value));
+ if(radio.length!==1)throw Error('No pude identificar el formato del listado.');
+ return {year:get(/^ejercicio$/,'select'),bank:get(/^bancos?$/,'select'),account:get(/^cuenta (?:monetaria|corriente|bancaria)$/,'select'),number:fetchingLedger?{value:""}:get(/^numero de cheque$/,input),a:get(/^fecha inicial$/,input),b:get(/^fecha final$/,input),radio:radio[0]}
+}
+const checkText=e=>normal(e.selectedOptions?.[0]?.text);
+const checkTargets=[
+ ['year','ejercicio activo',t=>t.replace(/\s*[-–—]\s*/g,'-')===checkYear+'-activo'],
+ ['bank','Banco de Desarrollo Rural',t=>/^banco de desarrollo rural\.?$/.test(t)],
+ ['account','cuenta única del tesoro municipal',t=>/^(?:\d+\s*[-–—]\s*)?cuenta unica del tesoro municipalidad de totonicapan\.?$/.test(t)]
+];
+function checkOption(e,test,label){
+ const matches=[...e.options].filter(o=>test(normal(o.text)));
+ if(matches.length>1)throw Error('Hay más de una opción para '+label+'. No se imprimió.');
+ return !e.disabled&&matches.length===1&&!matches[0].disabled?matches[0]:null;
+}
+async function setCheckTargets(){
+ for(const [name,label,test] of checkTargets){
+  sayCheck('Verificando '+label+'…');
+  let sent=false,previous=null,stable=0;
+  await until(()=>{
+   const d=checkDoc();if(!d){stable=0;return false}
+   verify();
+   const e=checkFields(d)[name],option=checkOption(e,test,label);
+   if(!option){stable=0;return false}
+   if(e.selectedIndex!==option.index){
+    stable=0;if(!sent){sent=true;chooseCheck(e,option)}
+    return false
+   }
+   stable=previous===e?stable+1:1;previous=e;
+   return stable>=5;
+  },'No se confirmó '+label+'. Revisá la selección en SICOIN. No se imprimió.',15000)
+ }
+}
+function chooseCheck(e,option){
+ if(!option||option.disabled||e.disabled)throw Error('Selección no disponible en SICOIN.');
+ e.selectedIndex=option.index;
+ e.dispatchEvent(new e.ownerDocument.defaultView.Event('change',{bubbles:true}))
+}
+function checkRange(){
+ const day=currentDay();
+ if(!start.value||!end.value||start.value>end.value||end.value>day||start.value.slice(0,4)!==day.slice(0,4)||checkYear!==day.slice(0,4))throw Error('Elegí fechas del ejercicio actual, en orden y hasta hoy.');
+ return [start.value,end.value]
+}
+const dateCheck=(e,v)=>e.type==='date'?v:toDMY(v);
+function reviewChecks(d){
+ verify();if(!d||d!==checkDoc())throw Error('Cambió el formulario. Volvé a preparar.');
+ const f=checkFields(d),[a,b]=checkRange();
+ if(f.number.value.trim()||!f.radio.checked||f.a.value!==dateCheck(f.a,a)||f.b.value!==dateCheck(f.b,b)||f.a.disabled||f.b.disabled)throw Error('No se confirmaron las fechas, ejercicio, número vacío o formato. Revisá el formulario.');
+ for(const [name,label,test] of checkTargets){
+  const e=f[name],option=checkOption(e,test,label);
+  if(!option||e.selectedIndex!==option.index)throw Error('No se confirmó '+label+'. Volvé a preparar.');
+ }
+ return {key:JSON.stringify([a,b,fmt.value,f.bank.value,f.account.value,checkText(f.bank),checkText(f.account)]),scope:'Banrural · Cuenta Única del Tesoro'}
+}
+async function doChecks(){
+ if(pendingCheck)return;
+ if(readyCheck){
+  const prepared=readyCheck;readyCheck=null;
+  const d=prepared.d;
+  if(reviewChecks(d).key!==prepared.key)throw Error('Cambió una selección. Volvé a preparar.');
+  const buttons=[...d.querySelectorAll('input[type=image],button,a,img,input[type=button],input[type=submit]')].filter(e=>visible(e)&&/imprimir|impresora|print|imprime/i.test([e.title,e.alt,e.id,e.getAttribute('src'),e.innerText,e.getAttribute('aria-label')].join(' '))).map(e=>e.closest('a,button')||e);
+  const unique=[...new Set(buttons)].filter(e=>!e.disabled);
+  if(unique.length!==1)throw Error('No identifiqué una única impresora. Revisá el listado y usá la impresora de SICOIN manualmente.');
+  pendingCheck=true;period.disabled=fmt.disabled=start.disabled=end.disabled=true;
+  sayCheck('Solicitud enviada a SICOIN. Comprobá que recibiste el archivo.');unique[0].click();return
+ }
+ verify();const [a,b]=checkRange();
+ checkBox.disabled=true;
+ try{
+  if(!checkDoc()){await showCheckMenu();await until(checkDoc,'Abrí Tesorería → Reportes → Listado de cheques con expediente y volvé a preparar.')}
+  await setCheckTargets();
+  for(let pass=0;pass<3;pass++){
+   const d=await until(checkDoc,'Esperá que cargue el listado.');verify();
+   const f=checkFields(d);
+   if(f.number.value.trim())throw Error('Borrá el número de cheque en SICOIN para listar todo el período.');
+   if(!f.radio.checked){f.radio.click();await wait(450);continue}
+   for(const [e,v] of [[f.a,a],[f.b,b]]){
+    if(e.value===dateCheck(e,v))continue;
+    if(e.disabled||e.readOnly)throw Error('Elegí las fechas en el calendario de SICOIN y volvé a preparar.');
+    e.value=dateCheck(e,v);for(const name of ['input','change'])e.dispatchEvent(new d.defaultView.Event(name,{bubbles:true}))
+   }
+   await wait(600);
+   const result=reviewChecks(d);
+   readyCheck={d,key:result.key};
+   sayCheck(toDMY(a)+' – '+toDMY(b)+' · '+result.scope+'. Revisá la selección antes de imprimir.');return
+  }
+  throw Error('El formulario sigue cambiando. Revisá el ejercicio, banco y cuenta.');
+ }finally{checkBox.disabled=false}
+}
+
 const originalUpdateActions=updateActions;
 updateActions=function(){
+ const checks=sel.value==='cheques';
+
+ checkBox.hidden=!checks;extras.hidden=checks;
+ if(checks){rangeBox.hidden=true;primary.disabled=actionBusy||transferBusy;showCheckState();placePanel();return}
  originalUpdateActions();
  const p=currentProfile();
  primary.disabled=actionBusy||transferBusy;
@@ -1022,6 +1262,7 @@ updateActions=function(){
  help.textContent=p.importable?'Abre el consolidado, prepara el Excel, comprueba los 11 importes y guarda un corte nuevo. Los cortes existentes se conservan.':p.kind==='accounts'?'Lee todas las cuentas y confirma su guardado en la aplicación. Si hay varias cuentas de tesorería, te pedirá elegir una.':'La actualización se inicia desde Reportes SICOIN en la aplicación. Las herramientas manuales están en Opciones adicionales.';
 };
 primary.onclick=()=>{
+ if(sel.value==='cheques'){if(!actionBusy&&!transferBusy)runAction(doChecks);return}
  if(actionBusy||transferBusy)return;
  if(currentProfile().importable){sel.disabled=true;transfer(true,true).finally(()=>{sel.disabled=false;updateActions()});}
  else if(currentProfile().kind==='accounts')runAction(sendAccounts);
@@ -1030,5 +1271,41 @@ primary.onclick=()=>{
 };
 root.querySelector('details').open=true;
 updateActions();status.textContent='Elegí la fecha de corte y tocá Actualizar presupuesto. Mantené abiertas SICOIN y la aplicación.';
+
+const toCross=document.createElement('button');
+toCross.type='button';toCross.textContent='Cheques y obras · Abrir aplicación';
+toCross.onclick=()=>window.open(appURL+'cheques-obras.html','_blank','noopener');
+checkBox.append(toCross);
+let lastPair='';
+window.addEventListener('message',async event=>{
+ const m=event.data;
+ if(event.origin!==appOrigin||event.source!==window.opener||!event.source||m?.type!=='toto-pair'||!/^[-a-f0-9]{36}$/.test(m.token)||m.token===lastPair||actionBusy||transferBusy)return;
+ try{verify()}catch{return}
+ const send=data=>event.source.postMessage({type:'toto-pair-result',token:m.token,...data},appOrigin);
+ lastPair=m.token;send({});
+ if(pendingCheck||!/^20\d\d-\d\d-\d\d$/.test(m.from)||!/^20\d\d-\d\d-\d\d$/.test(m.to)||!window.confirm('¿Enviar Cheques y Boletín de Caja del '+toDMY(m.from)+' al '+toDMY(m.to)+' a Cheques y obras de laha1476.github.io? Confirmá solo si abriste esa consulta.')){send({error:'Solicitud cancelada o impresión previa pendiente.'});return}
+ sel.value='cheques';resetChecks();period.value='custom';changePeriod();start.value=m.from;end.value=m.to;fmt.value='excel';updateActions();
+ await runAction(async()=>{
+ try{
+ let account='';
+ for(const k of ['c','b']){
+  fetchingLedger=k==='b';readyCheck=null;
+  await doChecks();checkBox.disabled=true;
+  const {d,key}=readyCheck;
+  if(reviewChecks(d).key!==key||start.value!==m.from||end.value!==m.to)throw Error('Cambió la selección.');
+  const number=checkText(checkFields(d).account).match(/^\d+/)?.[0];
+  if(!number||account&&number!==account)throw Error('No pude verificar la misma cuenta en los dos formularios.');
+  account=number;
+  const buttons=[...d.querySelectorAll('input[type=image],button[type=submit],input[type=submit]')].filter(e=>visible(e)&&/imprim|print|impresora/i.test([e.title,e.alt,e.id,e.getAttribute('src'),e.innerText,e.value].join(' ')));
+  if(buttons.length!==1)throw Error('La impresora requiere revisión en SICOIN.');
+  sayCheck('Solicitando '+pairTitle()+'…');
+  const bytes=await requestSelectedXls({kind:'pair',button:buttons[0],once:'tesoreria.'+m.token+k},d);
+  send({k,bytes});checkBox.disabled=false
+ }
+ sayCheck('Ambos archivos enviados. Volvé a Cheques y obras para revisar el cruce y guardarlo.');
+ }catch(e){const error=(fetchingLedger?'Boletín':'Cheques')+' · '+e.message;send({error});sayCheck(error)}
+ finally{fetchingLedger=false;readyCheck=null;checkBox.disabled=false}
+ })
+});
 
 })();
