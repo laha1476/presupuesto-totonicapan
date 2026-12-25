@@ -18,6 +18,15 @@ jobs:
       - name: Check JavaScript
         working-directory: ios
         run: node Tests/native.test.cjs && node Tests/transfer-regression.cjs
+      - name: Verify PKCS12 before simulator tests
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssl="$(brew --prefix openssl@3)/bin/openssl"
+          printf '%s' "$CERTIFICATE_BASE64" | base64 --decode | "$ssl" pkcs12 -passin env:CERTIFICATE_PASSWORD -noout
       - name: Test on iPhone and iPad
         working-directory: ios
         shell: bash
@@ -48,7 +57,19 @@ jobs:
           security create-keychain -p "$signing_password" "$keychain_path"
           security set-keychain-settings -lut 3600 "$keychain_path"
           security unlock-keychain -p "$signing_password" "$keychain_path"
-          security import "$RUNNER_TEMP/signing.p12" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security -k "$keychain_path"
+          if ! security import "$RUNNER_TEMP/signing.p12" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security -k "$keychain_path"; then
+            ssl="$(brew --prefix openssl@3)/bin/openssl"
+            "$ssl" pkcs12 -in "$RUNNER_TEMP/signing.p12" -passin env:CERTIFICATE_PASSWORD -noout
+            temp_dir=$(mktemp -d "$RUNNER_TEMP/identity.XXXXXXXX")
+            trap 'rm -rf "$temp_dir"' EXIT
+            "$ssl" pkcs12 -in "$RUNNER_TEMP/signing.p12" -passin env:CERTIFICATE_PASSWORD -clcerts -nokeys | "$ssl" x509 -out "$temp_dir/cert.pem"
+            "$ssl" pkcs12 -in "$RUNNER_TEMP/signing.p12" -passin env:CERTIFICATE_PASSWORD -nocerts -noenc | "$ssl" pkey -traditional -out "$temp_dir/key.pem"
+            security import "$temp_dir/cert.pem" -k "$keychain_path"
+            security import "$temp_dir/key.pem" -T /usr/bin/codesign -T /usr/bin/security -k "$keychain_path"
+            rm -rf "$temp_dir"
+            trap - EXIT
+          fi
+          security find-identity -v -p codesigning "$keychain_path" | grep -q 'Apple Distribution:.*(2D5N25PF67)'
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$signing_password" "$keychain_path" >/dev/null
           security list-keychains -d user -s "$keychain_path" "$HOME/Library/Keychains/login.keychain-db"
           security cms -D -i "$RUNNER_TEMP/app.mobileprovision" > "$RUNNER_TEMP/profile.plist"
