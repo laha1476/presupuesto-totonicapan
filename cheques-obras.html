@@ -29,8 +29,8 @@ input[type=date]{-webkit-appearance:none;min-width:0;max-width:100%;box-sizing:b
 <input id=key type=password placeholder="Clave de reportes" aria-label="Clave de reportes" autocomplete=off> <button id=cat>Buscar obras del presupuesto</button> <button id=save>Guardar cruce</button> <button id=list>Ver guardados</button> <select id=history aria-label="Consulta guardada"><option value="">Elegir consulta</option></select> <button id=load>Abrir</button>
 <br><small id=info>La clave se usa solo al consultar o guardar. Cada guardado crea una copia independiente del presupuesto.</small></section>
 <p id=msg role=status>Elegí dos archivos o iniciá la consulta con el ayudante de Safari.</p>
-<section id=results hidden><h2 id=title></h2><div class="grid no"><label>Cheque, obra, concepto o proveedor<input id=q type=search placeholder="Buscar…"></label><label>Mes<select id=mes></select></label><label>Estado<select id=filter><option value="">Todos</option><option>Con obra</option><option>Sin obra asignada</option><option>Por revisar</option><option>Anulado</option><option>Sin obra aplicable</option></select></label><label>Agrupar por<select id=mode><option value="">Detalle</option><option value="obra">Obra confirmada</option><option value="benef">Beneficiario</option><option value="mes">Mes</option></select></label></div>
-<div class=no><label><input type=checkbox id=voids> Incluir anulados</label><small>Los anulados se identifican en el listado y se excluyen del importe conciliado.</small></div><div class=grid id=stats></div>
+<section id=results hidden><h2 id=title></h2><div class="grid no"><label>Cheque, obra, concepto o proveedor<input id=q type=search placeholder="Buscar…"></label><label>Estado<select id=filter><option value="">Todos</option><option>Con obra</option><option>Sin obra asignada</option><option>Por revisar</option><option>Anulado</option><option>Sin obra aplicable</option></select></label><label>Agrupar por<select id=mode><option value="">Detalle</option><option value="obra">Obra confirmada</option><option value="benef">Beneficiario</option><option value="mes">Mes</option></select></label></div>
+<div class="grid no"><label>Mes<select id=mes></select></label><label>Desde (listado)<input type=date id=lo></label><label>Hasta (listado)<input type=date id=hi></label><div style="align-self:end"><button id=clearRange>Todo el período</button></div></div><div role=status id=dateError style="color:#983919"></div><div class=no><label><input type=checkbox id=voids> Incluir anulados</label><small>Los anulados se identifican en el listado y se excluyen del importe conciliado.</small></div><div class=grid id=stats></div>
 <p id=notes></p><div class=no><button id=exportar class=go>Exportar Excel</button> <button id=pdf>Vista previa PDF</button></div>
 <div class=scroll><table id=report></table></div>
 <div class=no><button id=prev>Anterior</button> <span id=page></span> <button id=next>Siguiente</button></div>
@@ -177,7 +177,8 @@ function read(buf,k){
 }
 for(const k of ['c','b'])$(k).onchange=()=>{stopPair();delete files[k];$('confirm').checked=false;$('state').textContent='';if(['c','b'].every(i=>files[i]||$(i).files.length))$('run').click()};
 function install(data,a,b){
- rows=data;range=a+' / '+b;obras=[];$('info').textContent='Cargá el catálogo para revisar las obras.';$('results').hidden=false;$('title').textContent='Del '+dt(a)+' al '+dt(b);$('mes').replaceChildren(new Option('Todos',''),...[...new Set(rows.map(r=>r.fecha.slice(0,7)))].sort().map(m=>new Option(m,m)));
+ rows=data;range=a+' / '+b;obras=[];$('info').textContent='Cargá el catálogo para revisar las obras.';$('results').hidden=false;$('title').textContent='Del '+dt(a)+' al '+dt(b);$('mes').replaceChildren(new Option('Todos',''),...[...new Set(rows.map(r=>r.fecha.slice(0,7)))].sort().map(m=>new Option(m,m)),new Option('Rango personalizado','custom'));
+ for(const id of ['lo','hi']){$(id).min=a;$(id).max=b;$(id).value=''}
  $('q').value=$('mode').value=$('filter').value='';page=0;draw()
 }
 async function processFiles(automatic=false){
@@ -197,7 +198,20 @@ async function processFiles(automatic=false){
 }
 button('run',processFiles);
 const state=r=>r.estado.startsWith('Anulado')?'Anulado':r.estado!=='Conciliado'?'Por revisar':!r.obra?'Sin obra asignada':r.obra==='Sin obra aplicable'?r.obra:'Con obra';
-function view(){const q=norm($('q').value);return rows.filter(r=>($('voids').checked||state(r)!=='Anulado')&&r.fecha.startsWith($('mes').value)&&(!$('filter').value||state(r)===$('filter').value)&&(!q||norm(Object.values(r).join(' ')).includes(q)))}
+function limits(){
+ const [a,b]=range.split(' / '),lo=$('lo').value||a,hi=$('hi').value||b;
+ const error=lo>hi?'La fecha inicial debe ser anterior o igual a la final.':lo<a||hi>b||$('lo').validity.badInput||$('hi').validity.badInput?'Elegí fechas entre '+dt(a)+' y '+dt(b)+'.':'';
+ return {lo,hi,error}
+}
+function chooseMonth(){
+ const m=$('mes').value,[a,b]=range.split(' / ');
+ if(m==='custom')return;
+ const end=m?new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).toISOString().slice(0,10):'';
+ $('lo').value=m?(m+'-01'<a?a:m+'-01'):'';
+ $('hi').value=m?(end>b?b:end):'';
+}
+$('clearRange').onclick=()=>{$('mes').value='';chooseMonth();page=0;draw()};
+function view(){const q=norm($('q').value),{lo,hi,error}=limits();if(error)return [];return rows.filter(r=>r.fecha>=lo&&r.fecha<=hi&&($('voids').checked||state(r)!=='Anulado')&&(!$('filter').value||state(r)===$('filter').value)&&(!q||norm(Object.values(r).join(' ')).includes(q)))}
 const sum=rs=>rs.reduce((a,r)=>a+r.cent,0);
 function groups(valid,key){
  const g=new Map;for(const r of valid){const k=key==='mes'?r.fecha.slice(0,7):r[key]||'Sin identificar';if(key==='obra'&&state(r)!=='Con obra')continue;const z=g.get(k)||[k,0,0];z[1]++;z[2]+=r.cent;g.set(k,z)}
@@ -214,11 +228,13 @@ function summaryRows(list,key,include){
 function el(tag,s){const e=document.createElement(tag);e.textContent=s;return e}
 function draw(print=false){
  const list=view(),valid=list.filter(r=>r.estado==='Conciliado'),linked=valid.filter(r=>state(r)==='Con obra'),key=$('mode').value;
+ const {lo,hi,error}=limits();$('dateError').textContent=error;
+ $('title').textContent='Del '+dt(lo)+' al '+dt(hi);
  $('stats').replaceChildren(...[['Cheques conciliados',valid.length],['Importe conciliado',fmt(sum(valid))],['Con obra confirmada',fmt(sum(linked))],['Filas excluidas',list.length-valid.length]].map(([a,b])=>{let e=el('article',a);e.append(el('b',b));return e}));
- $('notes').textContent=[$('voids').checked?list.filter(r=>state(r)==='Anulado').length+' anulados visibles':'Sin anulados',$('mes').value,$('filter').value,$('q').value,issue.length?'Parcial · '+issue.length+' filas sin interpretar':'',key?'Agrupación por '+$('mode').selectedOptions[0].text:''].filter(Boolean).join(' · ');
+ $('notes').textContent=[$('voids').checked?list.filter(r=>state(r)==='Anulado').length+' anulados visibles':'Sin anulados',$('filter').value,$('q').value,issue.length?'Parcial · '+issue.length+' filas sin interpretar':'',key?'Agrupación por '+$('mode').selectedOptions[0].text:''].filter(Boolean).join(' · ');
  const t=$('report');t.classList.toggle('detail',!key);t.replaceChildren();const head=t.createTHead().insertRow();
  for(const h of key?[$('mode').selectedOptions[0].text,'Conciliados','Anulados','Total conciliado']:['Fecha / Cheque','Beneficiario / Expediente','Débito','Obra / Descripción','Verificación'])head.append(el('th',h));
- const body=t.createTBody(),data=key?summaryRows(list,key,$('voids').checked):list,max=Math.max(1,Math.ceil(data.length/40));page=Math.min(max-1,Math.max(0,page));$('page').textContent=(page+1)+' de '+max;
+ const body=t.createTBody(),data=key?summaryRows(list,key,$('voids').checked):list,max=Math.max(1,Math.ceil(data.length/40));$('pdf').disabled=!data.length;$('exportar').disabled=!list.length;page=Math.min(max-1,Math.max(0,page));$('page').textContent=(page+1)+' de '+max;
  for(const r of print?data:data.slice(page*40,page*40+40)){
   const tr=body.insertRow();if(key){for(const s of [r[0],r[1],r[3],fmt(r[2])])tr.insertCell().textContent=s;continue}
   if(state(r)==='Anulado')tr.classList.add('void');const cell=(s,n)=>{const td=tr.insertCell();td.append(el('b',s),el('small',n));return td};
@@ -236,7 +252,10 @@ function inspect(r){
 }
 $('assign').onclick=()=>{chosen.obra=$('pick').value;refresh();draw();$('dlg').close();msg('Selección aplicada en pantalla. Guardá el cruce para conservarla.')};
 $('close').onclick=()=>$('dlg').close();
-for(const k of ['mes','filter','q','mode','voids'])$(k).oninput=()=>{if($('filter').value==='Anulado'){if(k==='voids'&&!$('voids').checked)$('filter').value='';else $('voids').checked=true}page=0;draw()};
+for(const k of ['mes','filter','q','mode','voids','lo','hi'])$(k).oninput=()=>{
+ if(k==='mes')chooseMonth();
+ if(k==='lo'||k==='hi')$('mes').value=$('lo').value||$('hi').value?'custom':'';
+ if($('filter').value==='Anulado'){if(k==='voids'&&!$('voids').checked)$('filter').value='';else $('voids').checked=true}page=0;draw()};
 $('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};
 function paymentDocument(list,key,label,period,filters,include,partial){
  const doc=new window.jspdf.jsPDF({unit:'pt',format:'letter',orientation:'landscape',compress:true});
@@ -319,21 +338,21 @@ window.onbeforeprint=()=>{if(!preview)draw(true)};
 window.onafterprint=()=>{document.body.classList.remove('printingPDF');$('printPages').replaceChildren();draw()};
 button('pdf',async()=>{
  if(!window.jspdf?.jsPDF)throw Error('No se cargó el generador PDF. Revisá la conexión y recargá la página.');
- const month=$('mes').value,period=range.split(' / ').map(dt).join(' – ');
+ const {lo,hi,error}=limits();if(error)throw Error(error);
+ const scope='Del '+dt(lo)+' al '+dt(hi);
  const key=$('mode').value,label=$('mode').selectedOptions[0].text;
- const scope=month?new Intl.DateTimeFormat('es-GT',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(month+'-01T12:00Z'))+' · Corte '+dt(range.slice(-10)):period;
  preview=paymentDocument(view(),key,label,scope,[$('filter').value,$('q').value?'Búsqueda · '+$('q').value:''],$('voids').checked,issue.length);
  pos=0;linkPDF=URL.createObjectURL(preview.blob);
- const name='Cheques-'+(month||range.replace(' / ','_'))+($('voids').checked?'-con-anulados':'')+'.pdf';
+ const name='Cheques-'+lo+'_'+hi+($('voids').checked?'-con-anulados':'')+'.pdf';
  pdfFile=new File([preview.blob],name,{type:'application/pdf'});
  $('savePdf').href=$('openPdf').href=linkPDF;$('savePdf').download=name;
- $('hint').textContent='Carta horizontal · '+preview.pages.length+' páginas. Para guardar en Archivos también podés usar Compartir.';
+ $('hint').textContent='Carta horizontal · '+preview.pages.length+(preview.pages.length===1?' página.':' páginas.')+' Para guardar en Archivos también podés usar Compartir.';
  renderPreview();$('preview').showModal()
 });
 
 button('exportar',()=>{
- const data=view(),ok=data.filter(r=>r.estado==='Conciliado');
- book([['Detalle',[['Fecha','Cheque','Monto Q','Pago','Expediente','Beneficiario','Concepto','Obra confirmada','Propuesta','Estado','Origen','Op. Tesorería'],...data.map(r=>[r.fecha,r.cheque,r.cent/100,r.pago,r.exp,r.benef,r.desc,r.obra,r.sugerencia,r.estado,r.fuente,r.ref])]],...['obra','benef','mes'].map((k,i)=>{let n=['Obra','Beneficiario','Mes'][i];return [n,[[n,'Conciliados','Anulados','Q conciliado'],...summaryRows(data,k,$('voids').checked).map(([a,b,c,d])=>[a,b,d,c/100])]]}),['Revisión',[['Filas omitidas'],...issue.map(s=>[s])]]],'Cheques-Obras-'+range.slice(-10))
+ const data=view();
+ book([['Detalle',[['Fecha','Cheque','Monto Q','Pago','Expediente','Beneficiario','Concepto','Obra confirmada','Propuesta','Estado','Origen','Op. Tesorería'],...data.map(r=>[r.fecha,r.cheque,r.cent/100,r.pago,r.exp,r.benef,r.desc,r.obra,r.sugerencia,r.estado,r.fuente,r.ref])]],...['obra','benef','mes'].map((k,i)=>{let n=['Obra','Beneficiario','Mes'][i];return [n,[[n,'Conciliados','Anulados','Q conciliado'],...summaryRows(data,k,$('voids').checked).map(([a,b,c,d])=>[a,b,d,c/100])]]}),['Revisión',[['Filas omitidas'],...issue.map(s=>[s])]]],'Cheques-Obras-'+limits().lo+'_'+limits().hi)
 });
 async function api(action,values={}){
  const key=$('key').value;if(!key)throw Error('Ingresá la clave de reportes en esta página.');
