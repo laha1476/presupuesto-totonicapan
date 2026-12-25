@@ -14,20 +14,23 @@ input[type=date]{-webkit-appearance:none;min-width:0;max-width:100%;box-sizing:b
 #report tr.void{background:#fff0e8;color:#983919}
 @media screen{#report.detail{table-layout:fixed;min-width:930px}#report.detail th:first-child{width:110px}#report.detail th:nth-child(2){width:22%}#report.detail th:nth-child(3){width:145px;text-align:right}#report.detail th:last-child{width:143px}#report.detail td:first-child{white-space:nowrap}}
 @media print{@page{size:letter landscape;margin:0}body.printingPDF>:not(#printPages){display:none!important}body.printingPDF #printPages{display:block!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}body.printingPDF .paper{width:100%;height:auto;page-break-inside:avoid}body.printingPDF .paper+.paper{break-before:page;page-break-before:always}}
-</style>
+#key{width:100%;font-size:16px}#key:focus{outline:3px solid #2670b6}#cut{background:#edf5fa;padding:10px;border-radius:8px;margin:8px 0}</style>
 <header><div><small>MUNICIPALIDAD DE TOTONICAPÁN &nbsp; / &nbsp; TESORERÍA</small><h1>Cheques y pagos por obra</h1><a href="./">Volver al tablero</a> · <a href="./Tesoreria-2.5.4.user.js" download>Ayudante de Safari 2.5.4</a></div></header>
 <main>
-<section class=no><h2>1 &nbsp; Consultar el período</h2><div class=grid><label>Desde<input id=from type=date></label><label>Hasta<input id=to type=date></label><div><button id=month>Este mes</button> <button id=year>Año a hoy</button></div></div>
-<label><input type=checkbox id=autosave> Guardar automáticamente el cruce en Neon con la clave de reportes</label>
-<button id=auto class=go>Actualizar Cheques y Boletín</button>
+<section class=no><h2>1 &nbsp; Cheques del ejercicio</h2>
+<div class=grid><label>Clave de reportes de Neon<input type=password id=key placeholder="Ingresá tu clave" autocomplete=off></label><div style="align-self:end"><button id=annual>Abrir consolidado anual</button></div></div>
+<p id=cut role=status>Para consultar lo guardado, ingresá la clave y abrí el consolidado del año seleccionado.</p>
+<small>Usá Año a hoy para revisar también las anulaciones anteriores. Si elegís menos días, solo se actualizan los cheques recibidos en ese período.</small><div class=grid><label>Desde<input id=from type=date></label><label>Hasta<input id=to type=date></label><div><button id=month>Este mes</button> <button id=year>Año a hoy</button></div></div>
+<label><input type=checkbox id=autosave checked> Actualizar el consolidado en Neon al recibir ambos reportes oficiales de SICOIN</label>
+<button id=auto class=go>Actualizar cheques</button>
 <details style="margin:10px 0"><summary>Usar archivos de SICOIN</summary>En Tesorería → Reportes exportá estos dos listados en Excel con el mismo período y cuenta. Los dos XLS originales se reconocen en cualquier orden.
 <div class=grid><label>Listado de cheques con expediente<input id=c type=file accept=".xls,.xlsx,.csv"></label><label>Boletín de Caja Movimiento Diario por Cuenta Corriente<input id=b type=file accept=".xls,.xlsx,.csv"></label></div><button id=tpl>Descargar plantilla Excel</button></details>
 <label><input type=checkbox id=confirm> Solo para archivos sin encabezado oficial · Verifiqué que ambos listados corresponden a Totonicapán, la misma Cuenta Única del Tesoro y el período indicado.</label>
 <button class=go id=run>Cruzar archivos</button> <span id=state></span>
 </section>
 <section class=no><h2>2 &nbsp; Obras y consultas en Neon</h2>
-<input id=key type=password placeholder="Clave de reportes" aria-label="Clave de reportes" autocomplete=off> <button id=cat>Buscar obras del presupuesto</button> <button id=save>Guardar cruce</button> <button id=list>Ver guardados</button> <select id=history aria-label="Consulta guardada"><option value="">Elegir consulta</option></select> <button id=load>Abrir</button>
-<br><small id=info>La clave se usa solo al consultar o guardar. Cada guardado crea una copia independiente del presupuesto.</small></section>
+<button id=cat>Buscar obras del presupuesto</button> <button id=save>Guardar cambios en Neon</button> <button id=list>Ver respaldos anteriores</button> <select id=history aria-label="Consulta guardada"><option value="">Elegir consulta</option></select> <button id=load>Abrir</button>
+<br><small id=info>El consolidado conserva las obras confirmadas. Los respaldos anteriores son de solo lectura.</small></section>
 <p id=msg role=status>Elegí dos archivos o iniciá la consulta con el ayudante de Safari.</p>
 <section id=results hidden><h2 id=title></h2><div class="grid no"><label>Cheque, obra, concepto o proveedor<input id=q type=search placeholder="Buscar…"></label><label>Estado<select id=filter><option value="">Todos</option><option>Con obra</option><option>Sin obra asignada</option><option>Por revisar</option><option>Anulado</option><option>Sin obra aplicable</option></select></label><label>Agrupar por<select id=mode><option value="">Detalle</option><option value="obra">Obra confirmada</option><option value="benef">Beneficiario</option><option value="mes">Mes</option></select></label></div>
 <div class="grid no"><label>Mes<select id=mes></select></label><label>Desde (listado)<input type=date id=lo></label><label>Hasta (listado)<input type=date id=hi></label><div style="align-self:end"><button id=clearRange>Todo el período</button></div></div><div role=status id=dateError style="color:#983919"></div><div class=no><label><input type=checkbox id=voids> Incluir anulados</label><small>Los anulados se identifican en el listado y se excluyen del importe conciliado.</small></div><div class=grid id=stats></div>
@@ -176,7 +179,9 @@ function read(buf,k){
  return parse(w.SheetNames.map(n=>[n,XLSX.utils.sheet_to_json(w.Sheets[n],{header:1,defval:'',raw:false,blankrows:true,dateNF:'yyyy-mm-dd'})]),k)
 }
 for(const k of ['c','b'])$(k).onchange=()=>{stopPair();delete files[k];$('confirm').checked=false;$('state').textContent='';if(['c','b'].every(i=>files[i]||$(i).files.length))$('run').click()};
+let account='',revision='',edits=new Set(),archive=false;
 function install(data,a,b){
+ account=revision='';edits.clear();archive=false;$('save').disabled=false;$('cut').textContent='Cruce en pantalla. Falta confirmar el guardado en Neon.';
  rows=data;range=a+' / '+b;obras=[];$('info').textContent='Cargá el catálogo para revisar las obras.';$('results').hidden=false;$('title').textContent='Del '+dt(a)+' al '+dt(b);$('mes').replaceChildren(new Option('Todos',''),...[...new Set(rows.map(r=>r.fecha.slice(0,7)))].sort().map(m=>new Option(m,m)),new Option('Rango personalizado','custom'));
  for(const id of ['lo','hi']){$(id).min=a;$(id).max=b;$(id).value=''}
  $('q').value=$('mode').value=$('filter').value='';page=0;draw()
@@ -191,9 +196,13 @@ async function processFiles(automatic=false){
  const data=cross(c,l,a,b,verified||$('confirm').checked);
  if(!data.length)throw Error('No hay pagos en ese período.');
  if(verified)$('state').textContent='Entidad, cuenta y fechas verificadas';
- issue=[...c.issues,...l.issues];refresh();install(data,a,b);
+ issue=[...c.issues,...l.issues];refresh();install(data,a,b);account=verified?c.account:'';
  msg('Leídos '+c.out.length+' registros de Cheques y '+l.out.length+' de Boletín. Otros movimientos excluidos: '+l.skip+'. '+(issue.length?'Revisá las filas omitidas en el Excel exportado.':'Revisá el detalle antes de guardar.'),!!issue.length);
- if($('key').value){await catalog();if(automatic===true&&verified&&!issue.length&&$('autosave').checked)await saveCross()}
+ if($('key').value){
+ const source=rows;try{await catalog()}catch(e){$('info').textContent=e.message}
+ if(source!==rows)return;
+ if(automatic===true&&verified&&!issue.length&&$('autosave').checked){await saveCross();$('msg').scrollIntoView({block:'center'});return}
+ }
  $('results').scrollIntoView({block:'start'})
 }
 button('run',processFiles);
@@ -246,11 +255,11 @@ function draw(print=false){
 }
 function inspect(r){
  chosen=r;$('detail').textContent=['Cheque '+r.cheque+' · '+dt(r.fecha)+' · '+fmt(r.cent),r.benef,r.desc,'Expediente '+(r.exp||'—')+' · Pago '+(r.pago||'—')+' · Tesorería '+(r.ref||'—'),r.fuente,r.obra||r.sugerencia].join('\n');
- $('edit').hidden=r.estado!=='Conciliado';const choices=obras.map(o=>o.codigo+' · '+o.nombre);
+ $('edit').hidden=archive||r.estado!=='Conciliado';const choices=obras.map(o=>o.codigo+' · '+o.nombre);
  if(r.obra&&!choices.includes(r.obra)&&r.obra!=='Sin obra aplicable')choices.push(r.obra);
  $('pick').replaceChildren(new Option('Pendiente',''),new Option('Sin obra aplicable'),...choices.map(v=>new Option(v,v)));$('pick').value=r.obra||(choices.includes(r.sugerencia)?r.sugerencia:'');$('dlg').showModal()
 }
-$('assign').onclick=()=>{chosen.obra=$('pick').value;refresh();draw();$('dlg').close();msg('Selección aplicada en pantalla. Guardá el cruce para conservarla.')};
+$('assign').onclick=()=>{edits.add(chosen.cheque==='0'?'E'+chosen.exp:'C'+chosen.cheque.replace(/^0+/,''));chosen.obra=$('pick').value;refresh();draw();$('dlg').close();msg('Selección aplicada en pantalla. Guardá el cruce para conservarla.')};
 $('close').onclick=()=>$('dlg').close();
 for(const k of ['mes','filter','q','mode','voids','lo','hi'])$(k).oninput=()=>{
  if(k==='mes')chooseMonth();
@@ -355,7 +364,7 @@ button('exportar',()=>{
  book([['Detalle',[['Fecha','Cheque','Monto Q','Pago','Expediente','Beneficiario','Concepto','Obra confirmada','Propuesta','Estado','Origen','Op. Tesorería'],...data.map(r=>[r.fecha,r.cheque,r.cent/100,r.pago,r.exp,r.benef,r.desc,r.obra,r.sugerencia,r.estado,r.fuente,r.ref])]],...['obra','benef','mes'].map((k,i)=>{let n=['Obra','Beneficiario','Mes'][i];return [n,[[n,'Conciliados','Anulados','Q conciliado'],...summaryRows(data,k,$('voids').checked).map(([a,b,c,d])=>[a,b,d,c/100])]]}),['Revisión',[['Filas omitidas'],...issue.map(s=>[s])]]],'Cheques-Obras-'+limits().lo+'_'+limits().hi)
 });
 async function api(action,values={}){
- const key=$('key').value;if(!key)throw Error('Ingresá la clave de reportes en esta página.');
+ const key=$('key').value.trim();if(!key)missingKey();
  const response=await fetch('https://br-fragrant-dew-bduj2wj3-chequesobras.compute.c-8.us-east-2.aws.neon.tech/cruces',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({action,...values})});
  const result=await response.json();if(!response.ok||!result.ok)throw Error(result.error||'No se confirmó la operación.');return result
 }
@@ -366,22 +375,45 @@ async function catalog(){
  suggest(rows,obras);draw()
 }
 button('cat',catalog);
+function missingKey(){
+ const label='Ingresá la clave de reportes en el campo de arriba y volvé a tocar el botón.';
+ $('cut').textContent=label;$('key').focus();$('key').scrollIntoView({block:'center'});throw Error(label)
+}
+function showAnnual(r){
+ issue=[];install(r.filas,r.desde,r.hasta);revision=r.revision;uuid=crypto.randomUUID();dirty=false;
+ $('cut').textContent='Neon · '+r.filas.length+' registros · '+r.periodos.map(([a,b])=>dt(a)+' al '+dt(b)).join(' · ');
+ $('info').textContent='Estás viendo el consolidado anual. Guardar conserva las asignaciones manuales.';
+}
+button('annual',async()=>{
+ if(dirty&&!confirm('¿Abrir el consolidado y descartar los cambios sin guardar?'))return;
+ const id=uuid,year=$('from').value.slice(0,4),r=await api('anual',{year});
+ if(id!==uuid)return;
+ if(!r.filas.length){$('cut').textContent='Sin cheques guardados en '+year+'.';return}
+ showAnnual(r);msg('Consolidado recuperado de Neon. Podés filtrar por mes o fechas.');$('msg').scrollIntoView({block:'center'});
+ try{await catalog()}catch(e){$('info').textContent=e.message}
+});
 async function saveCross(){
+ if(archive)throw Error('Abrí el consolidado anual para editar.');
  if(!rows.length||issue.length)throw Error('Se requiere un cruce sin filas omitidas. Revisá el Excel.');
+ if(!revision&&!account)throw Error('Para guardar usá los dos Excel oficiales con cuenta y período verificables.');
  const [desde,hasta]=range.split(' / '),id=uuid;
- const r=await api('guardar',{desde,hasta,filas:rows,solicitud:id});if(id!==uuid)return;
- if(r.n!==rows.length)throw Error('El recuento de filas no coincide.');dirty=false;msg('Guardado y verificado en Neon · Consulta '+r.id+' · '+r.n+' filas.')
+ const r=await api('fusionar',{desde,hasta,filas:rows,solicitud:id,cuenta:account,revision,edits:[...edits]});if(id!==uuid)return;
+ showAnnual(r);
+ msg('Verificado en Neon · '+r.nuevos+' nuevos · '+r.modificados+' modificados · '+r.iguales+' sin cambios · '+r.anulados+' nuevas anulaciones. '+(r.ausentes?r.ausentes+' registros previos ausentes del envío se conservaron. Revisalos. ':'')+'Total anual de filas · '+rows.length,!!r.ausentes)
 }
 button('save',saveCross);
 button('list',async()=>{const r=await api('lista');$('history').replaceChildren(...r.lista.map(z=>new Option('#'+z.id+' · '+dt(z.desde)+' – '+dt(z.hasta),z.id)));msg(r.lista.length+' consultas disponibles.')});
-button('load',async()=>{if(!$('history').value)throw Error('Elegí una consulta guardada.');if(dirty&&!confirm('¿Salir del cruce actual sin guardar?'))return;const r=await api('abrir',{id:$('history').value});issue=[];install(r.filas,r.desde,r.hasta);uuid=crypto.randomUUID();dirty=false;msg('Consulta recuperada de Neon.');await catalog()});
+button('load',async()=>{if(!$('history').value)throw Error('Elegí una consulta guardada.');if(dirty&&!confirm('¿Salir del cruce actual sin guardar?'))return;const r=await api('abrir',{id:$('history').value});issue=[];install(r.filas,r.desde,r.hasta);uuid=crypto.randomUUID();dirty=false;archive=true;$('save').disabled=true;$('cut').textContent='Respaldo anterior de solo lectura.';msg('Respaldo recuperado de Neon.');await catalog()});
 
 const portal='https://sicoingl.minfin.gob.gt';
 function stopPair(){clearInterval(interval);token=null;$('auto').disabled=false}
 $('auto').onclick=()=>{
  try{
- if($('autosave').checked&&!$('key').value){$('key').focus();throw Error('Ingresá la clave de reportes para guardar automáticamente.')}
+ if($('autosave').checked&&!$('key').value.trim())missingKey();
  const [from,to]=dates();if(from.slice(0,4)!==day.slice(0,4))throw Error('Para otro ejercicio usá archivos.');
+ if($('autosave').checked){
+ const probe=api('corte',{year:from.slice(0,4)});const before=uuid;probe.then(r=>{if(before!==uuid)return;$('cut').textContent=r.hasta?'Último corte guardado · '+dt(r.hasta)+'. Revisando el período solicitado.':'Primer corte de este ejercicio.'}).catch(e=>{$('cut').textContent=e.message})
+ }
  reset();child=window.open(portal+'/presentacion/login/frmLoginNuevo.aspx','_blank');
  if(!child)throw Error('Safari bloqueó la pestaña. Permití ventanas emergentes o usá los archivos.');
  token=crypto.randomUUID();$('auto').disabled=true;const id=token;
