@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.3.5
+// @version      2.3.6
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -33,7 +33,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.3.5</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.3.6</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -84,7 +84,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'2.3.5',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'2.3.6',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -432,9 +432,31 @@ function accountsOpenError(previousDocuments){
  const failed=docs().some(d=>!previousDocuments.has(d)&&normal(d.body?.innerText).includes('error no controlado del sistema'));
  if(failed)throw Error('SICOIN devolvió un error al abrir CODEDE. Tocá Regresar. '+accountsMenuHint);
 }
+function incomeFault(pages=docs()){
+ const denied=pages.find(d=>/403\s*-?\s*forbidden|access is denied|acceso denegado/i.test(d.body?.innerText||''));
+ if(denied)return 'acceso';
+ const broken=pages.find(d=>/error no controlado del sistema|NullReferenceException/i.test(d.body?.innerText||''));
+ if(!broken)return '';
+ return pages.some(d=>/\/frmReporteDinamicoIngresos[.]aspx$/i.test(d.location.pathname))?'tabla':'apertura';
+}
 function incomeError(){
- const broken=docs().find(d=>/error no controlado del sistema|NullReferenceException|403\s*-\s*forbidden|access is denied/i.test(d.body?.innerText||''));
- if(broken)throw Error('SICOIN devolvió un error al cargar Ingresos. Se detuvo la preparación; no se enviarán más filtros. Reabrí Ingresos desde Menú de Opciones.');
+ const fault=incomeFault();
+ if(fault==='acceso')throw Error('Se detuvo Ingresos. SICOIN denegó el acceso. No se reintentó.');
+ if(fault)throw Error('Se detuvo Ingresos. SICOIN falló durante la '+(fault==='tabla'?'carga de la tabla inferior':'apertura del reporte')+'.');
+}
+function incomeHome(){
+ return docs().find(d=>/\/menu\/main[.]aspx$/i.test(d.location.pathname));
+}
+async function checkIncomeHome(){
+ const main=await incomeStable(()=>{
+  const d=incomeHome();
+  return d&&d.readyState==='complete'&&d.body&&d;
+ },'SICOIN no terminó de mostrar Inicio. No se enviaron filtros.',true);
+ const greeting=normal(main.body.innerText);
+ if(/bienvenido\s*(?:seleccione|$)/.test(greeting))
+  throw Error('SICOIN mostró Bienvenido sin usuario. Iniciá sesión de nuevo desde la aplicación. No se enviaron filtros.');
+ if(!/bienvenido\s+\S/.test(greeting))throw Error('No se pudo confirmar la bienvenida de SICOIN. No se enviaron filtros.');
+ verify();
 }
 async function incomeStable(test,message,menuOnly=false){
  let previous=null,count=0;
@@ -532,16 +554,47 @@ async function showIncomeMenu(){
  throw Error(reason+' No se grabaron filtros.');
 }
 async function openIncomeForRequest(p){
+ if(dynamicPreparationBlocked)throw Error('Se detuvo Ingresos. Hay filtros pendientes de verificar. No se repetirá la preparación.');
+ if(incomeHome()){
+  incomeStage('Ingresos · Verificando la bienvenida de SICOIN…');
+  await checkIncomeHome();
+ }
  try{return await openSelected()}catch(error){
-  const pages=docs();
-  const failed=pages.some(d=>/error no controlado del sistema|NullReferenceException/i.test(d.body?.innerText||''));
-  const denied=pages.some(d=>/403|access is denied|forbidden/i.test(d.body?.innerText||''));
-  if(!failed||denied||dynamicPreparationBlocked||!pages.some(d=>d.getElementById('MenuNavegacion')))throw error;
-  // Only retry opening, before the first write. Never replay a filter or print.
-  profileDocument(p);
-  incomeStage('Ingresos · La tabla no abrió. Reintentando una vez desde el menú…');
-  await wait(1500);
-  return openSelected(true);
+  const pages=docs(),fault=incomeFault(pages);
+  if(!fault||fault==='acceso'||dynamicPreparationBlocked)throw error;
+  const heading=pages.find(d=>/\/menu\/heading[.]aspx$/i.test(d.location.pathname));
+  if(!heading)throw error;
+  // Only the original unsubmitted child frame of the official income menu.
+  const wrapper=pages.find(d=>/\/frmFrRepDinamicoIngresos[.]aspx$/i.test(d.location.pathname)&&documentID(d)==='00818213');
+  const bottom=wrapper?.querySelector('frame[name="DOWN1"]');
+  const grid=bottom?.contentDocument;
+  if(fault==='tabla'&&grid&&documentID(grid)==='00818215'&&/\/frmMantenimiento[.]aspx$/i.test(grid.location.pathname)&&
+     /error no controlado del sistema/i.test(grid.body?.innerText||'')&&!grid.getElementById('DataGrid1')&&
+     new URL(bottom.getAttribute('src'),wrapper.baseURI).href===grid.location.href){
+   const editor=profileDocument(p);
+   if(editor.readyState==='complete'&&editor.getElementById('FILTRO_L')?.value==='0'&&editor.getElementById('btnGrabar')){
+    incomeStage('Ingresos · El formulario abrió. Reintentando solo la tabla inferior…');
+    await wait(1500);
+    if(incomeFault()==='acceso')incomeError();
+    if(bottom.contentDocument===grid&&incomeFault()==='tabla'&&profileDocument(p)===editor){
+     bottom.contentWindow.location.reload();
+     await until(()=>bottom.contentDocument!==grid,'No se pudo renovar la tabla inferior. No se enviaron filtros.');
+    }
+    try{return await incomeFramesReady(p)}catch(e){
+     if(incomeFault()!=='tabla')throw e;
+    }
+   }
+  }
+  const home=[...heading.querySelectorAll('a')].filter(a=>normal(a.textContent)==='home'&&visible(a));
+  if(home.length!==1||!pages.some(d=>d.getElementById('MenuNavegacion')))throw error;
+  incomeStage('Ingresos · Falló la '+fault+'. Verificando la sesión desde Inicio…');
+  home[0].click();
+  await checkIncomeHome();
+  incomeStage('Ingresos · Reabriendo desde el menú una sola vez…');
+  try{return await openSelected(true)}catch(e){
+   if(!['tabla','apertura'].includes(incomeFault()))throw e;
+   throw Error('SICOIN volvió a fallar en '+(incomeFault()==='tabla'?'la tabla de filtros':'la apertura del reporte')+' después de volver a Inicio. No se grabaron filtros ni se solicitó Excel.');
+  }
  }
 }
 async function openSelected(reopen=false){
@@ -572,6 +625,7 @@ async function openSelected(reopen=false){
  }
  await until(()=>{
   if(previousDocuments)accountsOpenError(previousDocuments);
+  if(p.kind==='dynamic'&&!previousIncome)incomeError();
   try{if(previousIncome&&profileDocument(p)===previousIncome)return null;if(p.kind==='accounts')return docs().find(d=>documentID(d)==='00814267'&&d.getElementById('DataGrid1'));return profileDocument(p)}catch{return null}
  },p.kind==='accounts'?'SICOIN no abrió la tabla de tesorería. '+accountsMenuHint:'La ruta se abrió, pero no confirmó su carga. Revisá la sesión y la pantalla antes de continuar.');
  if(p.kind==='dynamic'){await incomeFramesReady(p);dynamicPreparationBlocked=false;}
