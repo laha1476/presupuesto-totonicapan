@@ -1,7 +1,6 @@
 const assert=require('node:assert/strict'), fs=require('node:fs');
 const api=require('./reports-center.js');
-const XLSX=require('xlsx'),{JSDOM}=require('jsdom'),{indexedDB}=require('fake-indexeddb');
-const {jsPDF}=require('jspdf');require('jspdf-autotable');
+const {jsPDF}=require('./prueba-version.cjs');
 const sample=title=>api.normalizeSheets([{name:'Consulta',rows:[['MUNICIPALIDAD DE TOTONICAPÁN'],['CLASIFICACIÓN INSTITUCIONAL: 12100801'],[title],['01/01/2026','23/12/2026'],['Nombre','Monto'],['Proyecto Juchanep','1,234.50'],['TOTAL','1,234.50']]}]);
 for(const [type,title] of [['Egresos','Ejecución de egresos consolidado del ejercicio'],['Ingresos','Reporte dinámico de ingresos'],['Pendientes','Expediente SOLICITADO'],['Ampliaciones','Ampliaciones y disminuciones'],['Transferencias','Transferencias presupuestarias'],['Ingresos del ejercicio','Ejecución de ingresos del ejercicio'],['Egresos del ejercicio','Ejecución de egresos del ejercicio'],['CODEDE','Cuenta Monetaria / Saldo Actual']])assert.equal(api.inspect(sample(title),type).entity,true);
 assert.throws(()=>api.inspect(sample('Transferencias presupuestarias'),'Ingresos'),/parece corresponder/);
@@ -23,11 +22,13 @@ assert.equal(api.inspect(periodSample,'Ampliaciones',{from:'2026-01-01',to:'2026
 const sparse=api.normalizeSheets([{name:'Sparse',rows:Array.from({length:65},(_,i)=>Array.from({length:34},(_,j)=>j===0?'code'+i:j===33?'amount'+i:''))}]);
 const compact=api.buildPDF(jsPDF,{...report,sheets:sparse},'');
 assert.match(compact.output(),/AH: amount64/);assert.match(compact.output(),/A: code64/);assert.ok(compact.getNumberOfPages()<8);
+if(process.argv.includes('--sin-dom')){console.log('PASS reportes y PDF');return}
+const XLSX=require('xlsx'),{JSDOM}=require('jsdom'),{indexedDB}=require('fake-indexeddb');
 const wb=XLSX.utils.book_new();const ws=XLSX.utils.aoa_to_sheet([[],[],['MUNICIPALIDAD DE TOTONICAPAN'],['Ingresos'],['Nombre','Importe'],...Array.from({length:65},(_,i)=>['Fila '+i,i])]);XLSX.utils.book_append_sheet(wb,ws,'Ingresos');
 const binary=XLSX.write(wb,{type:'buffer',bookType:'xlsx'});
 (async()=>{
  const dom=new JSDOM('<button class="view-tab" data-view="reportes"></button><button class="view-tab" data-view="carga"></button><button class="view-tab" data-view="cuentas"></button><div id="viewReportes"></div>',{url:'https://example.test/#reportes?tipo=Ingresos',runScripts:'outside-only'});
- const w=dom.window;w.XLSX=XLSX;w.TextDecoder=TextDecoder;w.indexedDB=indexedDB;w.eval(fs.readFileSync(require.resolve('./reports-center.js'),'utf8'));w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+ const w=dom.window;w.XLSX=XLSX;w.TextDecoder=TextDecoder;w.indexedDB=indexedDB;w.eval(fs.readFileSync(require.resolve('./reports-center.js'),'utf8'));await new Promise(done=>w.document.addEventListener('DOMContentLoaded',done,{once:true}));
  const el=id=>w.document.getElementById('rp'+id);assert.equal(el('Type').value,'Ingresos');
  Object.defineProperty(el('File'),'files',{configurable:true,value:[{name:'ingresos.xlsx',size:binary.length,arrayBuffer:async()=>binary}]});await el('File').onchange();
  assert.equal(el('Preview').hidden,false);assert.equal(el('Rows').querySelector('th').textContent,'3');assert.equal(el('Rows').children.length,30);
@@ -41,23 +42,24 @@ const binary=XLSX.write(wb,{type:'buffer',bookType:'xlsx'});
  // A slow file selected before changing report cannot overwrite the new selection.
  let resolve;Object.defineProperty(el('File'),'files',{configurable:true,value:[{name:'slow.xlsx',size:100,arrayBuffer:()=>new Promise(r=>resolve=r)}]});const reading=el('File').onchange();el('Type').value='Transferencias';el('Type').onchange();resolve(binary);await reading;assert.equal(el('Preview').hidden,true);assert.equal(el('Type').value,'Transferencias');
  // App-initiated report transfer: origin/source/token/type checks and no manual file selection.
- let sent=[],child={postMessage:(data,origin)=>sent.push({data,origin})};w.open=()=>child;
+ let sent=[],child={location:{},close(){},postMessage:(data,origin)=>sent.push({data,origin})};w.open=()=>child;
+ w.reportsRequest=async action=>{if(action==='status')return {ok:true};assert.equal(action,'save');return {stored:true,id:'1'}};
  el('Type').value='Ingresos';el('Type').onchange();el('Date').value=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
- el('Update').click();assert.equal(sent.length,1);const request=sent[0].data;assert.equal(request.reportType,'Ingresos');assert.equal(sent[0].origin,'https://sicoingl.minfin.gob.gt');
+ await el('Update').onclick();assert.equal(sent.length,1);const request=sent[0].data;assert.equal(request.reportType,'Ingresos');assert.equal(sent[0].origin,'https://sicoingl.minfin.gob.gt');
  w.ArrayBuffer=ArrayBuffer;const bytes=new Uint8Array(binary).buffer;
- const packet={type:'toto-report-file',token:request.token,reportType:'Ingresos',to:request.to,extension:'xls',bytes};
+ const packet={municipality:'12100801',type:'toto-report-file',token:request.token,reportType:'Ingresos',to:request.to,extension:'xls',bytes};
  w.dispatchEvent(new w.MessageEvent('message',{origin:'https://wrong.test',source:child,data:packet}));assert.equal(el('Preview').hidden,true);
  w.dispatchEvent(new w.MessageEvent('message',{origin:'https://sicoingl.minfin.gob.gt',source:child,data:{...packet,token:'0'.repeat(32)}}));assert.equal(el('Preview').hidden,true);
  w.dispatchEvent(new w.MessageEvent('message',{origin:'https://sicoingl.minfin.gob.gt',source:child,data:packet}));
- await new Promise(r=>setImmediate(r));assert.equal(el('Preview').hidden,false,el('Message').textContent);assert.match(el('Progress').textContent,/Actualización recibida/);assert.equal(sent.at(-1).data.type,'toto-report-result');assert.equal(sent.at(-1).data.ok,true);
+ await new Promise(r=>setImmediate(r));assert.equal(el('Preview').hidden,false,el('Message').textContent);assert.match(el('Progress').textContent,/Reporte guardado en Neon/);assert.equal(sent.at(-1).data.type,'toto-report-result');assert.equal(sent.at(-1).data.ok,true);
  // Changing date or loading history cancels the old connection before a late file arrives.
- el('Update').click();const stale=sent.at(-1).data;el('Date').onchange();
+ await el('Update').onclick();const stale=sent.at(-1).data;el('Date').onchange();
  const previousTitle=el('Title').textContent;
  w.dispatchEvent(new w.MessageEvent('message',{origin:'https://sicoingl.minfin.gob.gt',source:child,data:{...packet,token:stale.token}}));
  await new Promise(r=>setImmediate(r));assert.equal(el('Title').textContent,previousTitle);assert.equal(el('Update').disabled,false);
  // Server error ends waiting and allows a deliberate retry; no silent repeated generation.
- el('Update').click();const failed=sent.at(-1).data;
+ await el('Update').onclick();const failed=sent.at(-1).data;
  w.dispatchEvent(new w.MessageEvent('message',{origin:'https://sicoingl.minfin.gob.gt',source:child,data:{type:'toto-report-stage',token:failed.token,stopped:true,message:'SICOIN devolvió un error.'}}));
  assert.equal(el('Update').disabled,false);assert.match(el('Progress').textContent,/devolvió un error/);
  dom.window.close();console.log('PASS: 8 types; wrong origin/type; limits; original row numbering; all PDF rows/sheets/columns; filtering; upload/paging; save/reload; stale-file race.');
-})().catch(e=>{console.error(e);process.exitCode=1});
+})().catch(e=>{console.error(e);process.exit(1)});

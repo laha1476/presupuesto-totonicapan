@@ -1,11 +1,11 @@
 const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
-const src=fs.readFileSync(__dirname+'/municipal-safari.user.js','utf8');
-const full=fs.readFileSync(__dirname+'/municipal-safari.user.js','utf8');new Function(full);
+const src=fs.readFileSync(__dirname+'/municipal-safari-piloto.user.js','utf8');
+const full=fs.readFileSync(__dirname+'/municipal-safari-piloto.user.js','utf8');new Function(full);
 const normal=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
 const functions=src.slice(src.indexOf('function updateActions()'),src.indexOf('sel.onchange='))+src.slice(src.indexOf('function range()'),src.indexOf('// A request from the application'));
 let active=[],approved=true,prints=0,legacyDownloads=0,saved=0;
 const button=()=>({disabled:false,hidden:false});
-const ctx=vm.createContext({URL,URLSearchParams,Blob,Date,Intl,JSON,Number,Set,Error,normal,sel:{selectedIndex:0},status:button(),help:button(),nav:button(),excel:button(),downloadButton:button(),generateButton:button(),fileButton:button(),sendFileButton:button(),exportListButton:button(),rangeBox:button(),reportLibrary:button(),saveAccountsButton:button(),selectedFile:null,
+const ctx=vm.createContext({URL,URLSearchParams,Blob,Date:class extends Date{static ticks=0;static now(){return 1000000+(this.ticks+=50)}},Intl,JSON,Number,Set,Error,normal,sel:{selectedIndex:0},status:button(),help:button(),nav:button(),excel:button(),downloadButton:button(),generateButton:button(),fileButton:button(),sendFileButton:button(),exportListButton:button(),rangeBox:button(),reportLibrary:button(),saveAccountsButton:button(),selectedFile:null,
  rangeFrom:{value:'2026-01-01'},rangeTo:{value:'2026-12-22'},placePanel(){},verify(){},wait:()=>Promise.resolve(),confirm:()=>approved,
  currentDay:()=> '2026-12-22',toDMY:s=>s.split('-').reverse().join('/'),docs:()=>active,location:{origin:'https://sicoingl.minfin.gob.gt'},
  sessionStorage:{map:new Map(),getItem(k){return this.map.get(k)},setItem(k,v){this.map.set(k,v)}},

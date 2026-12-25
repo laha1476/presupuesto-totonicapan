@@ -1,0 +1,48 @@
+name: Verificar y publicar tablero
+on:
+  push:
+    branches: [main, mejoras-cortes]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verificar PDF, caché, formularios y servicios
+        run: |
+          for f in *.js *.cjs neon-*.mjs; do node --check "$f"; done
+          node test-report-actions.cjs
+          npm install --ignore-scripts --no-save --no-audit --no-fund jsdom@26.1.0 fake-indexeddb@6.0.1 xlsx@0.18.5
+          node test-report-center.cjs
+      - name: Preparar solo la aplicación pública
+        run: |
+          mkdir _site
+          cp index.html cheques-obras.html accounts-csv.js accounts-neon.js control-egresos.html marcador.html municipal-safari-piloto.user.js municipal-safari.user.js pdf-municipal.js reports-center.css reports-center.js _site/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+  publicar:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: pruebas
+    permissions:
+      pages: write
+      id-token: write
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
