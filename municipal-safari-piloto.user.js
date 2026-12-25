@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.5.0
+// @version      2.5.1
 // @description  Incluye Cheques en PDF o Excel. Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica registros. En Ingresos graba los filtros del reporte.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -10,7 +10,7 @@
 // ==/UserScript==
 (()=>{
 'use strict';
-const VERSION='2.5.0';
+const VERSION='2.5.1';
 if(window!==top||document.getElementById('totoReportes'))return;
 const normal=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
 const routes=[
@@ -1151,6 +1151,34 @@ function checkDoc(){
  if(hits.length>1)throw Error('Hay dos listados abiertos. Dejá solo uno.');
  return hits[0]
 }
+function treasuryFormat(d,want){
+ const all=[...d.querySelectorAll('input[type=radio]')].filter(visible);
+ const group=all.filter(e=>{
+  for(let r=e.closest?.('tr');r;r=r.parentElement?.closest('tr')){
+   if([...r.cells].some(c=>/^formato(?: del? reporte)?\s*:?$/.test(normal(c.innerText))))return true
+  }
+  return false
+ });
+ const options=group.length?group:all;
+ const kind=s=>{
+  const v=normal(s).split(/[$:]/).pop().replace(/[^a-z0-9]/g,'');
+  if(/^(?:op|opt|rdb|rb|rd|radio|radiobutton|rbt|rad|rdo|formato|exportar|microsoft|ms)?(?:excel|xlsx?)$/.test(v))return 'excel';
+  if(/^(?:op|opt|rdb|rb|rd|radio|radiobutton|rbt|rad|rdo|formato|exportar)?pdf$/.test(v))return 'pdf';
+  return ''
+ };
+ const matches=options.filter(e=>{
+  let sibling=e.nextSibling;
+  while(sibling&&(!normal(sibling.textContent)||sibling.nodeType===8)&&sibling.nodeType!==1)sibling=sibling.nextSibling;
+  const values=[e.id,e.value,e.title,e.getAttribute?.('aria-label'),...[...(e.labels||[])].map(l=>l.textContent)];
+  if(sibling&&!sibling.matches?.('input,label[for]')&&!sibling.querySelector?.('input'))values.push(sibling.textContent);
+  const cell=e.closest?.('td');
+  if(cell&&cell.querySelectorAll('input[type=radio]').length===1)values.push(cell.innerText);
+  const tags=new Set(values.map(kind).filter(Boolean));
+  return tags.size===1&&tags.has(want)
+ });
+ if(matches.length!==1||matches[0].disabled)return null;
+ return matches[0]
+}
 function checkFields(d){
  const get=(label,selector)=>{
   const found=[...d.querySelectorAll('tr')].filter(row=>[...row.cells].some(c=>label.test(normal(c.innerText).replace(/\s*:$/,'')))).flatMap(row=>[...row.querySelectorAll(selector)].filter(e=>visible(e)&&e.closest('tr')===row));
@@ -1158,10 +1186,7 @@ function checkFields(d){
   return found[0]
  };
  const input='input[type=text],input:not([type]),input[type=date],input[type=number]';
- const radios=[...d.querySelectorAll('input[type=radio]')].filter(visible);
- const radio=radios.filter(e=>[e.value,e.id,e.labels?.[0]?.innerText,e.nextSibling?.textContent].some(x=>normal(x)===fmt.value));
- if(radio.length!==1)throw Error('No pude identificar el formato del listado.');
- return {year:get(/^ejercicio$/,'select'),bank:get(/^bancos?$/,'select'),account:get(/^cuenta (?:monetaria|corriente|bancaria)$/,'select'),number:fetchingLedger?{value:""}:get(/^numero de cheque$/,input),a:get(/^fecha inicial$/,input),b:get(/^fecha final$/,input),radio:radio[0]}
+ return {year:get(/^ejercicio$/,'select'),bank:get(/^bancos?$/,'select'),account:get(/^cuenta (?:monetaria|corriente|bancaria)$/,'select'),number:fetchingLedger?{value:""}:get(/^numero de cheque$/,input),a:get(/^fecha inicial$/,input),b:get(/^fecha final$/,input),get radio(){const r=treasuryFormat(d,fmt.value);if(!r)throw Error("No se pudo verificar "+fmt.value.toUpperCase()+" en Formato del reporte. No se solicitó el archivo.");return r}}
 }
 const checkText=e=>normal(e.selectedOptions?.[0]?.text);
 const checkTargets=[
@@ -1234,7 +1259,14 @@ async function doChecks(){
    const d=await until(checkDoc,'Esperá que cargue el listado.');verify();
    const f=checkFields(d);
    if(f.number.value.trim())throw Error('Borrá el número de cheque en SICOIN para listar todo el período.');
-   if(!f.radio.checked){f.radio.click();await wait(450);continue}
+   sayCheck('Verificando formato '+fmt.value.toUpperCase()+'…');
+   const control=await until(()=>{const current=checkDoc();return current&&treasuryFormat(current,fmt.value)},'No se identificó '+fmt.value.toUpperCase()+' en Formato del reporte. No se imprimió.',6000);
+   if(d!==checkDoc())continue;
+   if(!control.checked){
+    control.click();
+    await until(()=>{const current=checkDoc();return current&&treasuryFormat(current,fmt.value)?.checked},'SICOIN no confirmó '+fmt.value.toUpperCase()+'. No se imprimió.',6500);
+    continue
+   }
    for(const [e,v] of [[f.a,a],[f.b,b]]){
     if(e.value===dateCheck(e,v))continue;
     if(e.disabled||e.readOnly)throw Error('Elegí las fechas en el calendario de SICOIN y volvé a preparar.');
