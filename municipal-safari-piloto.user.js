@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.5.1
+// @version      2.5.2
 // @description  Incluye Cheques en PDF o Excel. Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica registros. En Ingresos graba los filtros del reporte.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -10,7 +10,7 @@
 // ==/UserScript==
 (()=>{
 'use strict';
-const VERSION='2.5.1';
+const VERSION='2.5.2';
 if(window!==top||document.getElementById('totoReportes'))return;
 const normal=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
 const routes=[
@@ -1147,6 +1147,7 @@ done.onclick=()=>finishCheck(true);
 retry.onclick=()=>{if(confirm('¿Confirmás que no recibiste el archivo? No se imprimirá hasta que lo solicités.'))finishCheck(false)};
 function checkDoc(){
  const hits=docs().filter(d=>d.readyState==='complete'&&!d.querySelector('input[type=password]')&&
+ !/\/menu\//i.test(d.location?.pathname||'')&&[...d.querySelectorAll('select')].some(visible)&&
  [...d.querySelectorAll('td,th,h1,h2,h3,span,div,strong,b,font,caption')].some(e=>normal(e.innerText)===pairTitle()&&visible(e)));
  if(hits.length>1)throw Error('Hay dos listados abiertos. Dejá solo uno.');
  return hits[0]
@@ -1180,21 +1181,48 @@ function treasuryFormat(d,want){
  return matches[0]
 }
 function checkFields(d){
- const get=(label,selector)=>{
-  const found=[...d.querySelectorAll('tr')].filter(row=>[...row.cells].some(c=>label.test(normal(c.innerText).replace(/\s*:$/,'')))).flatMap(row=>[...row.querySelectorAll(selector)].filter(e=>visible(e)&&e.closest('tr')===row));
-  if(found.length!==1)throw Error('No pude identificar el campo '+label.source+'. No se imprimió.');
-  return found[0]
+ const clean=v=>normal(v).replace(/[^a-z0-9]/g,'');
+ const find=(title,label,ids,select,target)=>{
+  const selector=select?'select':'input[type=text],input:not([type]),input[type=date],input[type=number],input[type=tel],input[type=search]';
+  const candidates=new Set([...d.querySelectorAll(selector)].filter(e=>visible(e)&&(select?!!e.options:typeof e.value==='string')));
+  const named=new Set();
+  for(const row of d.querySelectorAll('tr')){
+   if(![...row.cells].some(c=>[c.innerText,c.textContent].some(v=>label.test(clean(v)))))continue;
+   for(const e of row.querySelectorAll(selector))if(visible(e)){named.add(e);candidates.add(e)}
+  }
+  for(const e of candidates){
+   const names=[e.id,e.name].map(v=>clean(String(v||'').split(/[$:]/).pop()));
+   if(names.some(v=>ids.test(v))||[e.getAttribute?.('aria-label'),e.title,...Array.from(e.labels||[],l=>l.textContent)].some(v=>label.test(clean(v))))named.add(e)
+  }
+  if(select){
+   const matching=[...candidates].filter(e=>[...e.options].some(o=>target(normal(o.text))));
+   if(matching.length===1&&(named.size===0||named.has(matching[0])))return matching[0];
+   if(matching.length>1||matching.length===1&&!named.has(matching[0]))throw Error('Hay selecciones contradictorias para '+title+'. No se imprimió.')
+  }
+  if(named.size===1)return [...named][0];
+  if(named.size>1)throw Error('Encontré más de un campo para '+title+'. No se imprimió.');
+  return null
  };
- const input='input[type=text],input:not([type]),input[type=date],input[type=number]';
- return {year:get(/^ejercicio$/,'select'),bank:get(/^bancos?$/,'select'),account:get(/^cuenta (?:monetaria|corriente|bancaria)$/,'select'),number:fetchingLedger?{value:""}:get(/^numero de cheque$/,input),a:get(/^fecha inicial$/,input),b:get(/^fecha final$/,input),get radio(){const r=treasuryFormat(d,fmt.value);if(!r)throw Error("No se pudo verificar "+fmt.value.toUpperCase()+" en Formato del reporte. No se solicitó el archivo.");return r}}
+ const required=(e,name)=>{if(!e)throw Error('No encontré '+name+' en el formulario de SICOIN. No se imprimió.');return e};
+ const pick=(i,label,id)=>find(checkTargets[i][1],label,id,true,checkTargets[i][2]);
+ return {
+  get year(){return pick(0,/^ejercicio(?:fiscal)?$/,/^(?:ddl|cmb|cbo|lst|sel)?ejercicio(?:fiscal)?l?$/)},
+  get bank(){return pick(1,/^bancos?$/,/^(?:ddl|cmb|cbo|lst|sel)?bancos?l?$/)},
+  get account(){return pick(2,/^cuenta(?:monetaria|corriente|bancaria)?$/,/^(?:ddl|cmb|cbo|lst|sel)?cuenta(?:monetaria|corriente|bancaria)?l?$/)},
+  get number(){return fetchingLedger?{value:''}:required(find('número de cheque',/^(?:numero(?:de)?|no|num)?cheque$/,/^(?:txt)?(?:numero(?:de)?|no|num)?cheque$/),'Número de cheque')},
+  get a(){return required(find('fecha inicial',/^(?:fechade?(?:inicio|inicial)|fecha(?:inicio|inicial)|desde)$/,/^(?:txt)?fecha(?:inicio|inicial|ini|desde)$/),'Fecha inicial')},
+  get b(){return required(find('fecha final',/^(?:fechade?(?:fin|final)|fecha(?:fin|final)|hasta)$/,/^(?:txt)?fecha(?:final|fin|hasta)$/),'Fecha final')},
+  get radio(){const r=treasuryFormat(d,fmt.value);if(!r)throw Error('No se pudo verificar '+fmt.value.toUpperCase()+'. No se imprimió.');return r}
+ }
 }
 const checkText=e=>normal(e.selectedOptions?.[0]?.text);
 const checkTargets=[
- ['year','ejercicio activo',t=>t.replace(/\s*[-–—]\s*/g,'-')===checkYear+'-activo'],
- ['bank','Banco de Desarrollo Rural',t=>/^banco de desarrollo rural\.?$/.test(t)],
+ ['year','ejercicio activo',t=>t.replace(/[^a-z0-9]/g,'')===checkYear+'activo'],
+ ['bank','Banco de Desarrollo Rural',t=>/^(?:16[ .-]+)?banco de desarrollo rural\.?$/.test(t)],
  ['account','cuenta única del tesoro municipal',t=>/^(?:\d+\s*[-–—]\s*)?cuenta unica del tesoro municipalidad de totonicapan\.?$/.test(t)]
 ];
 function checkOption(e,test,label){
+ if(!e)return null;
  const matches=[...e.options].filter(o=>test(normal(o.text)));
  if(matches.length>1)throw Error('Hay más de una opción para '+label+'. No se imprimió.');
  return !e.disabled&&matches.length===1&&!matches[0].disabled?matches[0]:null;
@@ -1231,6 +1259,8 @@ const dateCheck=(e,v)=>e.type==='date'?v:toDMY(v);
 function reviewChecks(d){
  verify();if(!d||d!==checkDoc())throw Error('Cambió el formulario. Volvé a preparar.');
  const f=checkFields(d),[a,b]=checkRange();
+ if(!f.year||!f.bank||!f.account||new Set([f.year,f.bank,f.account]).size!==3)throw Error('No se verificaron ejercicio, banco y cuenta por separado.');
+ if(f.a===f.b||f.a===f.number||f.b===f.number)throw Error('No se distinguieron los campos del listado.');
  if(f.number.value.trim()||!f.radio.checked||f.a.value!==dateCheck(f.a,a)||f.b.value!==dateCheck(f.b,b)||f.a.disabled||f.b.disabled)throw Error('No se confirmaron las fechas, ejercicio, número vacío o formato. Revisá el formulario.');
  for(const [name,label,test] of checkTargets){
   const e=f[name],option=checkOption(e,test,label);
@@ -1258,6 +1288,7 @@ async function doChecks(){
   for(let pass=0;pass<3;pass++){
    const d=await until(checkDoc,'Esperá que cargue el listado.');verify();
    const f=checkFields(d);
+   if(f.a===f.b||f.a===f.number||f.b===f.number)throw Error('Fechas ambiguas. No se imprimió.');
    if(f.number.value.trim())throw Error('Borrá el número de cheque en SICOIN para listar todo el período.');
    sayCheck('Verificando formato '+fmt.value.toUpperCase()+'…');
    const control=await until(()=>{const current=checkDoc();return current&&treasuryFormat(current,fmt.value)},'No se identificó '+fmt.value.toUpperCase()+' en Formato del reporte. No se imprimió.',6000);
