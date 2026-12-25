@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.5.2
+// @version      2.5.3
 // @description  Incluye Cheques en PDF o Excel. Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica registros. En Ingresos graba los filtros del reporte.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -10,7 +10,7 @@
 // ==/UserScript==
 (()=>{
 'use strict';
-const VERSION='2.5.2';
+const VERSION='2.5.3';
 if(window!==top||document.getElementById('totoReportes'))return;
 const normal=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
 const routes=[
@@ -922,6 +922,81 @@ function dynamicPrintURL(d){
  url.search=new URLSearchParams({CONDICION:condition,CORTE:'CLASE',GRUPOS:'SECCION,GRUPO,GRUPO1',FORMATO:'EXCEL',ID:'00818216',TIPO:'1'}).toString();
  return url;
 }
+function captureTreasuryPrint(d,button,expected){
+ const form=button.form,w=d.defaultView;
+ const validate=()=>{
+  const u=new URL(button.getAttribute('formaction')||form.action,d.baseURI);
+  if(u.origin!==location.origin||u.username||u.password||!/^\/presentacion\//i.test(u.pathname)||u.pathname.toLowerCase()!==d.location.pathname.toLowerCase()||form.method.toLowerCase()!=='post'||form.enctype!=='application/x-www-form-urlencoded'||button.hasAttribute('formmethod')||button.hasAttribute('formenctype')||button.form!==form||form.querySelector('input[type=password]'))throw Error('No pude verificar el formulario de impresión de SICOIN.');
+  if(fmt.value!=='excel'||reviewChecks(d).key!==expected)throw Error('Cambió el formulario antes de imprimir.');
+  return u
+ };
+ validate();
+ let captured=null,problem=null,blocked=false,clickEvent=null;
+ function take(submitter){
+  if(captured||problem)return;
+  try{
+   const action=validate(),body=new URLSearchParams();
+   for(const [name,value] of new w.FormData(form)){
+    if(typeof value!=='string')throw Error('Archivo inesperado en el formulario.');
+    body.append(name,value)
+   }
+   if(submitter){
+    if(submitter!==button)throw Error('La impresión cambió de botón.');
+    if(button.type==='image'){
+     const prefix=button.name?button.name+'.':'';
+     body.set(prefix+'x','1');body.set(prefix+'y','1')
+    }else if(button.name)body.set(button.name,button.value)
+   }
+   captured={action,body}
+  }catch(e){problem=e}
+ }
+ const watch=e=>{clickEvent=e};
+ const submit=e=>{
+  if(e.target!==form||e.defaultPrevented)return;
+  e.preventDefault();if(!e.defaultPrevented)return;
+  blocked=true;take(e.submitter||button)
+ };
+ const own=Object.getOwnPropertyDescriptor(form,'submit');
+ let patched=false;
+ try{
+  if(typeof form.submit==='function'){
+   try{Object.defineProperty(form,'submit',{configurable:true,value:()=>{blocked=true;take(null)}});patched=true}catch{}
+  }
+  button.addEventListener('click',watch,true);
+  w.addEventListener('submit',submit);
+  button.click()
+ }finally{
+  w.removeEventListener('submit',submit);
+  button.removeEventListener('click',watch,true);
+  if(patched){if(own)Object.defineProperty(form,'submit',own);else delete form.submit}
+ }
+ if(problem)throw problem;
+ if(blocked&&captured)return captured;
+ const err=Error(clickEvent?.defaultPrevented?'SICOIN controla la impresión. Revisá si mostró un aviso o inició la descarga.':'La impresora se activó. Revisá si Safari descargó el archivo.');
+ err.nativeDownload=true;throw err
+}
+function receiveTreasuryFile(k){
+ const name=k==='c'?'Cheques':'Boletín';
+ return new Promise((resolve,reject)=>{
+  const box=document.createElement('div'),label=document.createElement('label'),pick=document.createElement('input'),cancel=document.createElement('button');
+  pick.type='file';pick.accept='.xls';pick.style.cssText='display:block;width:100%;margin:8px 0;font-size:16px';
+  label.textContent='Elegí el XLS de '+name+' de este período en Descargas.';label.append(pick);
+  cancel.type='button';cancel.textContent='Detener sin repetir impresión';
+  box.append(label,cancel);status.after(box);
+  const finish=(error,bytes)=>{clearTimeout(timer);box.remove();if(error)reject(Error(error));else resolve(bytes)};
+  const timer=setTimeout(()=>finish('No se recibió el XLS. Revisá Descargas.'),180000);
+  cancel.onclick=()=>finish('Proceso detenido. Revisá Descargas.');
+  pick.onchange=async()=>{
+   const f=pick.files[0];if(!f)return;
+   try{
+    if(!/\.xls$/i.test(f.name)||f.size>20000000)throw Error();
+    const bytes=checkXls(await f.arrayBuffer());
+    if(window.confirm('¿Enviar '+f.name+' como '+name+' a Cheques y obras? Verificá que sea el listado correcto.'))finish(null,bytes)
+   }catch{sayCheck('Elegí el Excel original .xls de '+name+' de hasta 20 MB.')}
+  };
+  sayCheck(name+' · Si Safari abrió la descarga, guardala y elegí el archivo aquí. No repitás la impresión.')
+ })
+}
 async function requestSelectedXls(p,d){
  if(p.importable)return requestXls(transferDates());
  if(p.kind!=='pair')validateNative(p,d);
@@ -931,6 +1006,12 @@ async function requestSelectedXls(p,d){
  }else{
   const button=p.kind==='pair'?p.button:d.getElementById(p.kind==='expenses'?'grabar':'sbtContinuar'),form=button?.form;
   if(!form||!['image','submit'].includes(button.type)||button.disabled||form.method.toLowerCase()!=='post'||form.enctype!=='application/x-www-form-urlencoded')throw Error('Este reporte requiere completar su impresión original en SICOIN. No se generó ni se trasladó un archivo.');
+  if(p.kind==='pair'){
+   if(sessionStorage.getItem(p.once))throw Error('Ya se activó la impresora para esta consulta.');
+   sessionStorage.setItem(p.once,'activated');
+   const packet=captureTreasuryPrint(d,button,p.expected);
+   action=packet.action;body=packet.body;
+  }else{
   if(p.kind==='parameters')action=parameterPrintURL(p,d,button,form);
   else{
    if(button.getAttribute('onclick')||form.getAttribute('onsubmit'))throw Error('Este reporte tiene una impresión controlada por SICOIN que aún requiere revisión. Usá Generar Excel; no se envió una solicitud automática.');
@@ -941,10 +1022,11 @@ async function requestSelectedXls(p,d){
   if(!button.name&&p.kind!=='parameters')throw Error('La impresión no tiene un nombre verificable.');
   if(p.kind==='parameters'){/* Native handler submits the form without a named submit control. */}
   else if(button.type==='image'){body.set(button.name+'.x','1');body.set(button.name+'.y','1');}else body.set(button.name,button.value);
+  }
   method='POST';
  }
  const key=p.kind==='pair'?p.once:printKey(p,d);
- if(sessionStorage.getItem(key))throw Error('Este reporte ya se solicitó. No se repetirá automáticamente; revisá la descarga o el resultado anterior.');
+ if(p.kind!=='pair'&&sessionStorage.getItem(key))throw Error('Este reporte ya se solicitó. No se repetirá automáticamente; revisá la descarga o el resultado anterior.');
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);sessionStorage.setItem(key,'requested');
  try{
   let response=await fetch(action.href,{method,body,credentials:'same-origin',mode:'same-origin',signal:controller.signal}),bytes=await readLimited(response);
@@ -1362,8 +1444,11 @@ window.addEventListener('message',async event=>{
   const buttons=[...d.querySelectorAll('input[type=image],button[type=submit],input[type=submit]')].filter(e=>visible(e)&&/imprim|print|impresora/i.test([e.title,e.alt,e.id,e.getAttribute('src'),e.innerText,e.value].join(' ')));
   if(buttons.length!==1)throw Error('La impresora requiere revisión en SICOIN.');
   sayCheck('Solicitando '+pairTitle()+'…');
-  const bytes=await requestSelectedXls({kind:'pair',button:buttons[0],once:'tesoreria.'+m.token+k},d);
-  send({k,bytes});checkBox.disabled=false
+  let bytes;
+  try{bytes=await requestSelectedXls({kind:'pair',expected:key,button:buttons[0],once:'tesoreria.'+m.token+k},d)}
+  catch(err){if(!err.nativeDownload)throw err;bytes=await receiveTreasuryFile(k)}
+  if(event.source.closed)throw Error('Se cerró la página Cheques y obras.');
+  send({k,bytes});checkBox.disabled=false;send({stage:k==='c'?'Cheques recibido. Preparando el Boletín…':'Verificando los archivos…'});
  }
  sayCheck('Ambos archivos enviados. Volvé a Cheques y obras para revisar el cruce y guardarlo.');
  }catch(e){const error=(fetchingLedger?'Boletín':'Cheques')+' · '+e.message;send({error});sayCheck(error)}
