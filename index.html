@@ -664,7 +664,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     <select id="periodSelect"></select>
     <span class="count"><b id="metaCount">0</b> cortes registrados</span>
     <div class="side-row"><button class="side-btn" id="btnExact" type="button" title="Alternar entre cifras completas (con centavos) y abreviadas (K/M)">Q compactos</button><button class="side-btn" id="btnMeeting" type="button" title="Cifras grandes para proyectar">🖥 Reunión</button></div>
-    <button id="btnRefresh" type="button" title="Volver a leer los datos de Neon, sin recargar la página">↻ Actualizar</button>
+    <button id="btnRefresh" type="button" title="Volver a leer los datos de Neon, sin recargar la página">Recargar datos</button>
   </div>
 </aside>
 <div class="scrim" id="scrim"></div>
@@ -702,7 +702,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 #glDialog a[aria-disabled=true]{opacity:.45;pointer-events:none}
 @media(max-width:600px){#glBar button{width:100%}#glDialog{padding:16px}}
 </style>
-<div id="glBar"><button type="button" id="cgOpen">Centro de consultas SICOIN GL</button><button type="button" id="glStart">Actualizar</button></div>
+<div id="glBar"><button type="button" id="cgOpen">Centro de consultas SICOIN GL</button><button type="button" id="glStart">Actualizar desde SICOIN</button></div>
 <dialog id="glDialog" aria-labelledby="glTitle">
 <button id="glClose" type="button" aria-label="Cerrar">×</button><h2 id="glTitle">Actualizar presupuesto</h2>
 <div class="glDates"><label>Desde<input type="date" id="glFrom" required></label><label>Hasta<input type="date" id="glUntil" required></label></div>
@@ -2128,7 +2128,90 @@ el('Read').onclick=()=>location.reload();
       return loadSnapshots();
     }
   }
-  async function loadSnapshots(){
+  // Solo se reutilizan filas cuya revisión Neon acaba de confirmar.
+  async function cacheCortes(write){
+    let db;
+    try{
+      db=await new Promise((ok,no)=>{
+        const r=indexedDB.open('totonicapan-12100801-cortes',1);
+        r.onupgradeneeded=()=>r.result.createObjectStore('datos');
+        r.onsuccess=()=>ok(r.result);
+        r.onerror=r.onblocked=()=>no(Error('Caché no disponible'));
+      });
+      return await new Promise((ok,no)=>{
+        const tx=db.transaction('datos',write?'readwrite':'readonly'),store=tx.objectStore('datos');
+        const r=write?store.put(write,'presupuesto'):store.get('presupuesto');
+        tx.oncomplete=()=>ok(r.result||[]);
+        tx.onabort=tx.onerror=()=>no(tx.error);
+      });
+    }catch{return []}finally{if(db)db.close()}
+  }
+  async function resolverCortes(index,cache,read,preview){
+    if(!Array.isArray(index)||!index.length||new Set(index.map(x=>x.fecha)).size!==index.length||
+      !index.every(x=>/^\d{4}-\d{2}-\d{2}$/.test(x.fecha)&&Number.isInteger(x.n)&&x.n>0&&/^[a-f0-9]{32}$/.test(x.revision)))throw Error('Índice inválido');
+    const saved=new Map(cache.map(x=>[x.fecha,x])),items=[],missing=[];
+    for(const x of index){
+      const old=saved.get(x.fecha);
+      if(old?.revision===x.revision&&old.rows.length===x.n&&old.rows.every(r=>r.period_end===x.fecha))items.push(old);
+      else missing.push(x);
+    }
+    async function batch(part){
+      const rows=await read(part.map(x=>x.fecha));
+      if(rows.length!==part.reduce((n,x)=>n+x.n,0))throw Error('El corte cambió durante la consulta');
+      for(const x of part){
+        const group=rows.filter(r=>r.period_end===x.fecha);
+        if(group.length!==x.n||new Set(group.map(r=>r.id)).size!==x.n)throw Error('Corte incompleto');
+        items.push({...x,rows:group});
+      }
+    }
+    if(missing[0]===index[0])await batch(missing.splice(0,1));
+    if(missing.length)preview(items.find(x=>x.fecha===index[0].fecha).rows);
+    const batches=[];
+    while(missing.length)batches.push(missing.splice(0,4));
+    await Promise.all(Array.from({length:Math.min(3,batches.length)},async()=>{
+      while(batches.length)await batch(batches.shift());
+    }));
+    return items;
+  }
+  let lecturaCorrecta=false;
+  async function loadSnapshots(initial=false){
+    lecturaCorrecta=false;
+    try{
+      const [response,cache]=await Promise.all([
+        fetch('https://br-fragrant-dew-bduj2wj3-cortesindice.compute.c-8.us-east-2.aws.neon.tech/indice',{cache:'no-store',signal:AbortSignal.timeout(12000)}),
+        cacheCortes()
+      ]);
+      if(!response.ok)throw Error('Índice no disponible');
+      const index=await response.json();
+      const items=await resolverCortes(index,cache,async dates=>{
+        let rows=[];
+        for(let offset=0;offset<200000;offset+=1000){
+          const r=await neonClient.from(TABLE).select('*').in('period_end',dates).order('period_end',{ascending:true}).order('id',{ascending:true}).range(offset,offset+999);
+          if(r.error)throw r.error;
+          rows=rows.concat(r.data);
+          if(r.data.length<1000)break;
+        }
+        return rows;
+      },rows=>{
+        if(!initial)return;
+        state.snapshots=applyYear(snapsFromRows(structuredClone(rows)));
+        state.selectedPeriod=state.snapshots[0].periodEnd;
+        document.getElementById('metaPeriod').textContent=fmtDate(state.selectedPeriod);safe(renderHero,'resumen inicial');
+        setConfigBanner('Último corte disponible. Cargando el historial para comparar…');
+      });
+      const [meta]=await Promise.all([loadMeta(),loadTasks()]);
+      if(items.length!==cache.length||items.some(x=>!cache.includes(x)))void cacheCortes(structuredClone(items));
+      const snaps=snapsFromRows(items.flatMap(x=>x.rows));
+      snaps.forEach(s=>s.meta=meta[s.periodEnd]||null);
+      setConfigBanner(null);
+      lecturaCorrecta=true;
+      return applyYear(snaps);
+    }catch(error){
+      console.warn('Se usará la lectura completa de Neon.',error);
+      return loadCompleteSnapshots();
+    }
+  }
+  async function loadCompleteSnapshots(){
     if(!neonClient){
       setConfigBanner('No se pudo iniciar la conexión con Neon. Recarga la página; si continúa, avisa a quien administra la aplicación.');
       return [];
@@ -2178,11 +2261,12 @@ el('Read').onclick=()=>location.reload();
       var metaMap = await loadMeta();
       snaps.forEach(function(sn){ sn.meta = metaMap[sn.periodEnd] || null; });
       await loadTasks();
+      lecturaCorrecta=true;
       setConfigBanner(null);
       return applyYear(snaps);
     }catch(e){
       console.error("Error cargando desde Neon:", e);
-      setConfigBanner('No se pudo leer de Neon: <b>'+(e.message||e)+'</b>. Revisa tu conexión a internet y el límite mensual de Neon, y toca «↻ Actualizar».');
+      setConfigBanner('No se pudo leer de Neon: <b>'+(e.message||e)+'</b>. Revisa tu conexión a internet y el límite mensual de Neon, y toca «Recargar datos».');
       return [];
     }
   }
@@ -3812,7 +3896,7 @@ el('Read').onclick=()=>location.reload();
   function renderSeguim(){
     var box=document.getElementById('segBody'); if(!box) return;
     if(V4.tasksOk===false){
-      box.innerHTML='<div class="setup-card"><h3>No se pudo leer el seguimiento</h3><p>La tabla de seguimiento está en Neon, pero no respondió. Toca «↻ Actualizar» para intentarlo de nuevo.</p></div>';
+      box.innerHTML='<div class="setup-card"><h3>No se pudo leer el seguimiento</h3><p>La tabla de seguimiento está en Neon, pero no respondió. Toca «Recargar datos» para intentarlo de nuevo.</p></div>';
       updatePills(); return; }
     var st=taskStats(), T=(V4.tasks||[]).slice();
     var f=V4.tf, q=(f.q||'').toLowerCase();
@@ -3897,7 +3981,7 @@ el('Read').onclick=()=>location.reload();
     function row(ok,name,desc){ return '<div class="setup-row"><span class="badge '+(ok===true?'ok':(ok===false?'rev':'gray'))+'" style="margin:0">'+(ok===true?'✓ Listo':(ok===false?'Falta':'…'))+'</span><span><b>'+name+'</b><small>'+desc+'</small></span></div>'; }
     el.innerHTML=row(V4.metaOk,'Registro de validación por corte','Guarda estado, diferencias, revisor y observaciones con campos propios.')+
       row(V4.tasksOk,'Bandeja de seguimiento','Tareas con responsable, fecha, comentarios y evidencia.')+
-      ((V4.metaOk&&V4.tasksOk)?'':'<p class="note-sm">Si alguna aparece como «Falta», Neon no respondió al consultarla. Toca «↻ Actualizar» para intentarlo de nuevo.</p>');
+      ((V4.metaOk&&V4.tasksOk)?'':'<p class="note-sm">Si alguna aparece como «Falta», Neon no respondió al consultarla. Toca «Recargar datos» para intentarlo de nuevo.</p>');
   }
 
   /* ---------- Modo reunión, montos exactos, filtros guardados ---------- */
@@ -5060,7 +5144,9 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
   (async function init(){
     var savedName = localStorage.getItem('budget_dashboard_member_name');
     if(savedName) document.getElementById('memberName').value = savedName;
-    state.snapshots = await loadSnapshots();
+    const controls=document.querySelectorAll('aside.side,aside.sidebar,.side-tools,.top-actions,#glBar');
+    controls.forEach(x=>x.inert=true);
+    try{state.snapshots = await loadSnapshots(true)}finally{controls.forEach(x=>x.inert=false)}
     if(state.snapshots.length) state.selectedPeriod = state.snapshots[state.snapshots.length-1].periodEnd;
     render();
     subscribeRealtime();
@@ -5077,7 +5163,7 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
       state.selectedPeriod = stillExists ? keepPeriod : (state.snapshots.length ? state.snapshots[state.snapshots.length-1].periodEnd : null);
       render();
       btn.disabled = false; btn.textContent = original;
-      flashSyncBanner('Datos actualizados desde Neon.');
+      if(lecturaCorrecta)flashSyncBanner('Cortes actualizados desde Neon.');
     });
   })();
 
@@ -5086,7 +5172,7 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
 <div id="semaforo" role="status">
   <span class="sf-luces"><i class="r"></i><i class="a"></i><i class="v"></i></span>
   <span class="sf-txt">Conectando…</span>
-  <button type="button">↻ Actualizar</button>
+
 </div>
 <style>
 #semaforo{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:900;display:flex;align-items:center;gap:10px;padding:7px 8px 7px 12px;border-radius:999px;background:#1B2440;color:#F1EAD3;box-shadow:0 4px 14px rgba(0,0,0,.25);font:600 12px system-ui,sans-serif;}
@@ -5096,12 +5182,15 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
 #semaforo[data-e="r"] .r,#semaforo[data-e="a"] .a,#semaforo[data-e="v"] .v{opacity:1;box-shadow:0 0 8px currentColor;}
 #semaforo[data-e="r"] .r{color:#ef4444;}#semaforo[data-e="a"] .a{color:#facc15;}#semaforo[data-e="v"] .v{color:#22c55e;}
 #semaforo button{border:0;border-radius:999px;padding:8px 12px;background:#D9BE7E;color:#1B2440;font:600 12px system-ui,sans-serif;cursor:pointer;}
-#semaforo button:disabled{opacity:.6;}
+#glBar #btnRefresh{width:auto;background:#fff;color:#174578;border:1px solid #bccddb}
+#glBar #amFab,#glBar #semaforo{position:static;box-shadow:none;z-index:auto}
+#glBar #semaforo span{color:inherit}
+@media(max-width:600px){#glBar #btnRefresh{width:100%}#glBar #semaforo{margin:auto}}
 @media print{#semaforo{display:none !important;}}
 </style>
 <script>
 (function(){
-  var el=document.getElementById('semaforo'),t=el.querySelector('.sf-txt'),b=el.querySelector('button'),n=0;
+  var el=document.getElementById('semaforo'),t=el.querySelector('.sf-txt'),b=document.getElementById('btnRefresh'),n=0;
   function set(e,m){el.dataset.e=e;t.textContent=m;}
   async function probar(){
     var id=++n; set('a','Conectando…');
@@ -5114,11 +5203,16 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
       if(id===n) set('v','Conectado a Neon');
     }catch(x){ if(id===n) set('r','Sin conexión a Neon'); }
   }
-  b.addEventListener('click',async function(){
-    b.disabled=true;
-    var o=document.getElementById('btnRefresh'); if(o) o.click();
-    await probar(); b.disabled=false;
-  });
+  b.addEventListener('click',probar);
+  const bar=document.getElementById('glBar');
+  bar.append(b);
+  const mobile=matchMedia('(max-width:960px)');
+  function placeTools(){
+    const target=mobile.matches?bar:document.body;
+    target.append(document.getElementById('amFab'),el);
+  }
+  mobile.addEventListener('change',placeTools);
+  placeTools();
   window.addEventListener('online',probar);
   window.addEventListener('offline',function(){n++;set('r','Sin internet');});
   document.addEventListener('visibilitychange',function(){if(!document.hidden)probar();});
