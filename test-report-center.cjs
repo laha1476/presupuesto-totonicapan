@@ -28,7 +28,7 @@ const wb=XLSX.utils.book_new();const ws=XLSX.utils.aoa_to_sheet([[],[],['MUNICIP
 const binary=XLSX.write(wb,{type:'buffer',bookType:'xlsx'});
 (async()=>{
  const dom=new JSDOM('<button class="view-tab" data-view="reportes"></button><button class="view-tab" data-view="carga"></button><button class="view-tab" data-view="cuentas"></button><div id="viewReportes"></div>',{url:'https://example.test/#reportes?tipo=Ingresos',runScripts:'outside-only'});
- const w=dom.window;w.XLSX=XLSX;w.TextDecoder=TextDecoder;w.indexedDB=indexedDB;w.eval(fs.readFileSync(require.resolve('./reports-center.js'),'utf8'));w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+ const w=dom.window;w.XLSX=XLSX;w.TextDecoder=TextDecoder;w.indexedDB=indexedDB;w.eval(fs.readFileSync(require.resolve('./reports-center.js'),'utf8'));await new Promise(done=>w.document.addEventListener('DOMContentLoaded',done,{once:true}));
  const el=id=>w.document.getElementById('rp'+id);assert.equal(el('Type').value,'Ingresos');
  Object.defineProperty(el('File'),'files',{configurable:true,value:[{name:'ingresos.xlsx',size:binary.length,arrayBuffer:async()=>binary}]});await el('File').onchange();
  assert.equal(el('Preview').hidden,false);assert.equal(el('Rows').querySelector('th').textContent,'3');assert.equal(el('Rows').children.length,30);
