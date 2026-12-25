@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.3.7
+// @version      2.3.8
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -84,11 +84,12 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'2.3.7',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'2.3.8',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
   controls,scripts:[...d.scripts].filter(e=>e.src).map(e=>path(e.src,d.baseURI)),
+  ingresos:{primerFallo:incomeFirstFault,etapas:incomeTrace},
   note:'Sin valores de campos, contraseñas, cookies ni parámetros. No se generó ningún reporte.'};
 }
 const diagnose=document.createElement('button');diagnose.textContent='Revisar conexión (una vez)';
@@ -453,15 +454,31 @@ async function restoreIncomeHome(heading){
  },'SICOIN no cargó la bienvenida. No se enviaron filtros.');
  await checkIncomeHome();
 }
+const incomeErrorText=d=>/error no controlado del sistema|NullReferenceException/i.test(d.body?.innerText||'');
+// Observación: etapa, tiempo relativo y categoría de cada marco. Sin HTML, parámetros, cookies ni importes.
+const incomeTrace=[],incomeStart=Date.now();let incomeFirstFault=null;
+function frameSummary(d){
+ const text=d.body?.innerText||'',path=d.location.pathname.replace(/^\/presentacion\//,''),id=documentID(d);
+ const category=/403\s*-?\s*forbidden|access is denied|acceso denegado/i.test(text)?'403':/HTTP\s*404|resource cannot be found/i.test(text)?'404':incomeErrorText(d)?'excepcion':'';
+ return path+(id?'#'+id:'')+(d.readyState?'['+d.readyState+']':'')+(d.getElementById?.('DataGrid1')?'+tabla':'')+(category?'!'+category:'');
+}
+function traceIncome(event){
+ let frames=[];try{frames=docs().map(frameSummary)}catch{}
+ const entry={s:Math.round((Date.now()-incomeStart)/100)/10,event:String(event).slice(0,120),frames};
+ if(!incomeFirstFault&&frames.some(f=>f.includes('!')))incomeFirstFault=entry;
+ incomeTrace.push(entry);if(incomeTrace.length>60)incomeTrace.shift();
+}
+// 'tabla' solo si el documento que falla es la propia lista inferior (ID 00818215); un error ajeno ya no se le atribuye.
 function incomeFault(pages=docs()){
  const denied=pages.find(d=>/403\s*-?\s*forbidden|access is denied|acceso denegado/i.test(d.body?.innerText||''));
  if(denied)return 'acceso';
- const broken=pages.find(d=>/error no controlado del sistema|NullReferenceException/i.test(d.body?.innerText||''));
- if(!broken)return '';
- return pages.some(d=>/\/frmReporteDinamicoIngresos[.]aspx$/i.test(d.location.pathname))?'tabla':'apertura';
+ const broken=pages.filter(incomeErrorText);
+ if(!broken.length)return '';
+ return broken.some(d=>documentID(d)==='00818215'||/\/frmMantenimiento[.]aspx$/i.test(d.location.pathname)&&pages.some(x=>/\/frmReporteDinamicoIngresos[.]aspx$/i.test(x.location.pathname)))?'tabla':'apertura';
 }
 function incomeError(){
  const fault=incomeFault();
+ if(fault)traceIncome('fallo:'+fault);
  if(fault==='acceso')throw Error('Se detuvo Ingresos. SICOIN denegó el acceso. No se reintentó.');
  if(fault)throw Error('Se detuvo Ingresos. SICOIN falló durante la '+(fault==='tabla'?'carga de la tabla inferior':'apertura del reporte')+'.');
 }
@@ -502,6 +519,7 @@ async function incomeFramesReady(p){
  },'Ingresos no terminó de cargar sus dos secciones. No se grabó ningún filtro.');
 }
 function incomeStage(message){
+ traceIncome(message);
  status.textContent=message;
  if(typeof replyReport==='function')replyReport('toto-report-stage',{message});
 }
