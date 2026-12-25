@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.3.6
+// @version      2.3.7
 // @description  Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica SICOIN.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -33,7 +33,7 @@ function verify(){
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
-root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.3.6</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
+root.innerHTML='<style>details{background:#113e7c;color:white;padding:12px;border-radius:12px;font:15px/1.45 system-ui;width:280px;box-sizing:border-box;max-height:70vh;overflow:auto;box-shadow:0 4px 18px #0004}summary{cursor:pointer}select,button{width:100%;margin-top:10px;font:16px system-ui;padding:8px;border-radius:8px;border:0;background:white;color:#123b77}p{margin:8px 0}</style><details><summary>Consultas · Totonicapán · 2.3.7</summary><select aria-label="Reporte"></select><button>Abrir ruta</button><button>Preparar Excel de egresos</button><p role="status">Seleccioná Egresos y tocá Abrir ruta. Para otros reportes, abrí Menú de Opciones. Generá o trasladá un XLS con los botones de abajo.</p></details>';
 const sel=root.querySelector('select'),status=root.querySelector('p'),[nav,excel]=root.querySelectorAll('button');
 routes.forEach((r,i)=>sel.add(new Option(r[0],i)));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -84,7 +84,7 @@ function reportStructure(){
    calls:calls(e,'onclick'),linkCalls:link?calls(link,'onclick'):[],
    javascriptLink:link&&/^javascript:/i.test(link.href)?[...link.href.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(m=>m[1]):[]};
  });
- return {version:'2.3.6',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
+ return {version:'2.3.7',page:path(location.href,location.href),report:path(d.location.href,d.baseURI),
   frames:all.map(x=>path(x.location.href,location.href)),
   forms:[...d.forms].map(f=>({id:f.id,method:f.method,action:path(f.action,d.baseURI),target:f.target,
    submitCalls:calls(f,'onsubmit'),fields:[...f.elements].filter(e=>e.type!=='hidden'&&e.type!=='password').map(e=>({id:e.id,name:e.name,type:e.type}))})),
@@ -432,6 +432,27 @@ function accountsOpenError(previousDocuments){
  const failed=docs().some(d=>!previousDocuments.has(d)&&normal(d.body?.innerText).includes('error no controlado del sistema'));
  if(failed)throw Error('SICOIN devolvió un error al abrir CODEDE. Tocá Regresar. '+accountsMenuHint);
 }
+function incomeHome404(d){
+ return /^\/presentacion\/(general|menu)\/main[.]aspx$/i.test(d.location.pathname)&&/HTTP\s*404|resource cannot be found/i.test(d.body?.innerText||'');
+}
+async function restoreIncomeHome(heading){
+ const frame=heading?.querySelector('iframe#paginas,frame#paginas');
+ if(!frame||!heading.getElementById('MenuNavegacion'))throw Error('No se encontró el panel principal de SICOIN. No se enviaron filtros.');
+ // Resolve against the menu document, never the top-level frmListaEjercicios page.
+ const home=new URL('Main.aspx',heading.location.href);
+ if(home.origin!==location.origin||!/^\/presentacion\/menu\/Main[.]aspx$/i.test(home.pathname))throw Error('No se pudo verificar la dirección de Inicio.');
+ const old=frame.contentDocument;
+ incomeStage('Ingresos · Verificando la sesión desde el menú de SICOIN…');
+ frame.src=home.href;
+ await until(()=>{
+  const next=frame.contentDocument;
+  if(!next||next===old||next.readyState!=='complete'||next.location.href==='about:blank')return false;
+  if(incomeHome404(next))throw Error('SICOIN devolvió 404 al abrir Inicio. No se reintentó ni se enviaron filtros.');
+  if(!/^\/presentacion\/menu\/main[.]aspx$/i.test(next.location.pathname))throw Error('SICOIN no regresó a Inicio. Revisá la sesión. No se enviaron filtros.');
+  return next;
+ },'SICOIN no cargó la bienvenida. No se enviaron filtros.');
+ await checkIncomeHome();
+}
 function incomeFault(pages=docs()){
  const denied=pages.find(d=>/403\s*-?\s*forbidden|access is denied|acceso denegado/i.test(d.body?.innerText||''));
  if(denied)return 'acceso';
@@ -555,6 +576,13 @@ async function showIncomeMenu(){
 }
 async function openIncomeForRequest(p){
  if(dynamicPreparationBlocked)throw Error('Se detuvo Ingresos. Hay filtros pendientes de verificar. No se repetirá la preparación.');
+ const missing=docs().find(incomeHome404);
+ if(missing){
+  if(incomeFault()==='acceso')incomeError();
+  if(!/\/general\//i.test(missing.location.pathname))throw Error('SICOIN devolvió 404 al abrir Inicio. No se enviaron filtros.');
+  await restoreIncomeHome(docs().find(d=>/\/menu\/heading[.]aspx$/i.test(d.location.pathname)));
+  return openSelected(true);
+ }
  if(incomeHome()){
   incomeStage('Ingresos · Verificando la bienvenida de SICOIN…');
   await checkIncomeHome();
@@ -585,11 +613,7 @@ async function openIncomeForRequest(p){
     }
    }
   }
-  const home=[...heading.querySelectorAll('a')].filter(a=>normal(a.textContent)==='home'&&visible(a));
-  if(home.length!==1||!pages.some(d=>d.getElementById('MenuNavegacion')))throw error;
-  incomeStage('Ingresos · Falló la '+fault+'. Verificando la sesión desde Inicio…');
-  home[0].click();
-  await checkIncomeHome();
+  await restoreIncomeHome(heading);
   incomeStage('Ingresos · Reabriendo desde el menú una sola vez…');
   try{return await openSelected(true)}catch(e){
    if(!['tabla','apertura'].includes(incomeFault()))throw e;
