@@ -45,10 +45,12 @@ return fetch(API+'/q',{method:'POST',headers:h,body:JSON.stringify(q),signal:Abo
  const err=j?.error;
  return {error:{status:r.status,message:err?.message||err||'Respuesta inválida del servicio de presupuesto.'}};
 }).catch(function(e){return{error:{network:true,message:e.message}}})}).then(ok,ko)};
-window.readAnnualChecks=async function(year){
+window.readAnnualChecks=year=>checksApi({action:'anual',year});
+window.assignChecks=values=>checksApi({...values,action:'fusionar'});
+async function checksApi(payload){
  const key=await clave('codede');
  if(!key)throw Error('Consulta cancelada.');
- const r=await fetch('https://br-fragrant-dew-bduj2wj3-chequesobras.compute.c-8.us-east-2.aws.neon.tech/cruces',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key.trim()},body:JSON.stringify({action:'anual',year}),signal:AbortSignal.timeout(30000)});
+ const r=await fetch('https://br-fragrant-dew-bduj2wj3-chequesobras.compute.c-8.us-east-2.aws.neon.tech/cruces',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key.trim()},body:JSON.stringify(payload),signal:AbortSignal.timeout(30000)});
  if(r.status===401){sessionStorage.removeItem('clave_cuentas_codede');throw Error('Revisá la clave de reportes de Cuentas y CODEDE.')}
  const data=await r.json();
  if(!r.ok||!data.ok||!Array.isArray(data.filas))throw Error('No fue posible consultar el consolidado de cheques.');
@@ -1144,6 +1146,14 @@ el('Read').onclick=()=>location.reload();
 #fichaModal #fcPrint{background:var(--gold-soft)}
 #fichaModal .fc-bar button{white-space:nowrap}
 #fichaBody{flex:1;overflow:auto;overscroll-behavior:contain;min-height:0;overflow-wrap:anywhere;padding:14px}
+#ctPanel .ctTotal{padding:14px;background:#153b61;border-radius:10px;color:white;font-weight:bold}
+#ctPanel .ctAlert{padding:9px 12px;background:#fff3d6;color:#744706;border-left:3px solid #bc8425;font-size:14px}
+#ctPanel .ctSave{background:#14509e;color:white}
+#ctPanel button:disabled{opacity:.55}
+#ctPanel label{display:block;padding:10px;background:#eaf2ff;border-radius:8px}
+#ctPanel input{width:20px;height:20px;vertical-align:middle}
+#ctPanel h3{margin:0 0 6px}
+@media(max-width:550px){#fichaModal #fcTabs{display:grid;grid-template-columns:repeat(3,1fr)}#fcTabs button:last-child{grid-column:span 2}#fichaModal #fcTabs button{padding:8px 1px;font-size:12px}}
 #fcTabs{display:flex;flex:none;background:white;border-bottom:1px solid var(--rule)}
 #fcTabs button{flex:1 1 auto;padding:13px 1px;border:none;border-radius:0;border-bottom:3px solid transparent}
 #fcTabs button[aria-pressed=true]{background:#e9f2ff;border-color:#14509e;color:#104491}
@@ -1173,7 +1183,7 @@ el('Read').onclick=()=>location.reload();
   <div class="fc-inner">
     <div class="fc-bar"><span id="fcTitle">Ficha</span>
       <span style="display:flex;gap:8px;"><button type="button" id="fcPrint" class="gold">🖨 Imprimir</button><button type="button" id="fcClose">✕ Cerrar</button></span></div>
-    <div id="fcTabs"><button type="button">Resumen</button><button type="button">Historial</button><button type="button">Renglones</button><button type="button">Seguimiento</button></div><div class="fc-body" id="fichaBody"></div>
+    <div id="fcTabs"><button type="button">Resumen</button><button type="button">Historial</button><button type="button">Renglones</button><button type="button">Seguimiento</button><button type="button">Contratos y pagos</button></div><div class="fc-body" id="fichaBody"></div>
   </div>
 </div>
 
@@ -3311,36 +3321,219 @@ el('Read').onclick=()=>location.reload();
     const r=rows.slice().reverse().find(h=>h[k]>0);
     return '<div class="fc-info"><b>'+label+'</b><br>'+(r?fcMoney(r[k])+' · entre los cortes del '+fmtDate(r.prev)+' y '+fmtDate(r.date)+(isReview(r.sn)||isReview(rows[rows.indexOf(r)-1].sn)?' · En revisión':''):'Sin aumento registrado entre los cortes disponibles.')+'</div>';
   }
-  function fcChecks(list,s,key){
-    const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
-    const entries=scopeEntries(s,key),codes=new Set(entries.map(e=>e.key.split('|').join('.')));
-    const names=new Set(entries.flatMap(e=>[e.o.nombre,e.ctx.actividad.split(' — ').slice(1).join(' — '),e.ctx.proyecto.split(' — ').slice(1).join(' — ')]).map(norm).filter(n=>n.length>=15&&!/^(SIN |ACTIVIDADES CENTRALES$)/.test(n)));
-    const linked=[],possible=[];
-    for(const r of list){
-      if(r.estado!=='Conciliado'||r.fecha>s.periodEnd||r.fecha.slice(0,4)!==s.periodEnd.slice(0,4))continue;
-      if(r.obra){if(codes.has(r.obra.split(' · ')[0]))linked.push(r);continue}
-      const text=' '+norm(r.desc)+' ';
-      if([...names].some(n=>text.includes(' '+n+' ')))possible.push(r);
+  // Cálculo local. Solo se persisten asignaciones elegidas por el usuario.
+  function contractData(list,s,key,history){
+    const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/AVENICA/g,'AVENIDA').replace(/[^A-Z0-9]+/g,' ').trim();
+    const words=v=>norm(v).replace(/\b(CALLES|ZONAS)\b/g,w=>w.slice(0,-1)).split(' ').filter(w=>!['DE','EL','LA','DEL','Y','EN','TOTONICAPAN',''].includes(w));
+    const code=x=>x.key.replaceAll('|','.'), all=flat(s),scope=scopeEntries(s,key),scopeCodes=new Set(scope.map(code));
+    const names=new Map();
+    for(const e of all){
+      const n=norm(e.o.nombre);
+      if(!names.has(n))names.set(n,[]);
+      names.get(n).push(e);
     }
-    const sort=(a,b)=>b.fecha.localeCompare(a.fecha);
-    return [linked.sort(sort),possible.sort(sort)];
-  }
-  async function fcBank(box,s,key){
-    const button=box.querySelector('button'),out=box.querySelector('div');
-    button.disabled=true;out.textContent='Consultando cheques…';
-    try{
-      const res=await window.readAnnualChecks(s.periodEnd.slice(0,4));
-      const [linked,possible]=fcChecks(res.filas,s,key);
-      function section(title,items){
-        return '<h4>'+title+' ('+items.length+')</h4>'+items.map((r,i)=>'<details class="fc-info" '+(i?'':'open')+'><summary>'+fmtDate(r.fecha)+' · Cheque '+esc(r.cheque)+' · '+fcMoney(r.cent/100)+'</summary>'+esc(r.benef)+'<br>'+esc(r.desc)+'<br>Pago '+esc(r.pago||'—')+' · Expediente '+esc(r.exp||'—')+' · Tesorería '+esc(r.ref||'—')+'<br>'+esc(r.fuente||'')+'<br>'+esc(r.obra||'Sin asignación confirmada')+'</details>').join('');
+    const catalog=scope.map(e=>({e,n:norm(e.o.nombre),tokens:new Set(words(e.o.nombre))})).filter(x=>x.n.length>=15&&!/^SIN /.test(x.n));
+    const contextNames=new Set(scope.flatMap(e=>[e.ctx?.actividad,e.ctx?.proyecto]).map(x=>norm((x||'').split(' — ').slice(1).join(' — '))).filter(n=>n.length>=15&&!/^SIN /.test(n)));
+    const year=s.periodEnd.slice(0,4),contracts=new Map(),cases=[],flags=new Set(),seen=new Set();
+    function remember(id,c){
+      if(!id)return;
+      if(!contracts.has(id))contracts.set(id,new Set());
+      contracts.get(id).add(c);
+    }
+    for(const r of list){
+      if(r.fecha>s.periodEnd||r.fecha.slice(0,4)!==year||r.estado!=='Conciliado'||!Number.isSafeInteger(r.cent)||r.cent<0)continue;
+      const text=norm(r.desc),refs=[...text.matchAll(/\bCONTRATO\s+(?:(ADICIONAL)\s+)?(?:(?:NO|NUMERO|NRO)\s+)?(\d{1,8})\s+(20\d\d)\b/g)];
+      const ids=refs.map(m=>Number(m[2])+'-'+m[3]),base=refs.findIndex(m=>!m[1]),id=ids[base]||ids[0]||'',extra=refs[0]?.[1]?ids[0]:'';
+      const exp=String(r.exp||'').trim(),pair=id&&/^\d+$/.test(exp)&&exp!=='0'?id+'#'+exp:'';
+      const assigned=(r.obra||'').split(' · ')[0];
+      const ch=String(r.cheque).replace(/^0+/,'');
+      if(!ch||seen.has(ch)){flags.add('Revisar números repetidos o sin identificar en el consolidado anual.');continue}
+      seen.add(ch);
+      const item={r,id,extra,pair,assigned,text,ids};
+      cases.push(item);
+      if(assigned){if(assigned!=='Sin obra aplicable'){remember(id,assigned);remember(pair,assigned)}continue}
+      const tokens=new Set(words(text)),hits=catalog.filter(x=>{
+        if((' '+text+' ').includes(' '+x.n+' '))return true;
+        if(x.tokens.size<6||!id)return false;
+        const nums=[...x.tokens].filter(w=>/\d/.test(w));
+        return nums.length>0&&nums.every(w=>tokens.has(w))&&[...x.tokens].filter(w=>tokens.has(w)).length/x.tokens.size>=.86;
+      });
+      const unique=hits.length===1&&names.get(hits[0].n).length===1;
+      if(!hits.length&&[...contextNames].some(n=>(' '+text+' ').includes(' '+n+' '))){
+        item.hit=true;item.context=true;
       }
-      out.innerHTML='<p>Cheques conciliados hasta el corte. '+(res.hasta?'Archivo hasta '+fmtDate(res.hasta)+'.':'')+'</p>'+
-        (linked.length?section('Cheques asignados · más recientes primero',linked):'<b>Sin cheques asignados a esta ficha.</b>')+
-        (possible.length?'<p>Coincidencias de texto sin verificar. No se suman al presupuesto ni confirman el pago.</p>'+section('Posibles coincidencias',possible):'')+
-        '<p>La fecha y el importe del cheque pueden diferir del movimiento entre cortes.</p>';
-      button.textContent='Actualizar cheques';
-    }catch(e){out.textContent=e.message;button.textContent='Consultar cheques'}
-    finally{button.disabled=false}
+      if(hits.length){
+        item.hit=true;item.ambiguous=!unique;
+        item.inactive=!hits.some(x=>x.e.o.vigente>0||x.e.o.devengado>0);
+        item.exact=hits.some(x=>(' '+text+' ').includes(' '+x.n+' '));
+      }
+    }
+    const matched=[],groups=new Map();
+    for(const item of cases){
+      const {r,id,pair,assigned}=item;
+      const linked=scopeCodes.has(assigned);
+      if(assigned&&!linked)continue;
+      const owners=contracts.get(id),same=contracts.get(pair);
+      const known=owners?.size===1&&scopeCodes.has([...owners][0]);
+      const auto=!item.inactive&&known&&same?.size===1&&same.has([...owners][0])&&!item.extra&&item.ids.length===1;
+      if(!linked&&!item.hit&&!known)continue;
+      if(!linked&&item.inactive&&!known){flags.add('Nombre también presente en otra partida. Se omiten propuestas en códigos sin presupuesto ni ejecución.');continue}
+      item.status=linked?'Confirmado en Neon':auto?'Automático por contrato y expediente':'Por revisar';
+      item.reason=linked?assigned:auto?pair:item.context?'Solo coincide la actividad o proyecto, verificar la obra':item.ambiguous?'Nombre compartido por varios códigos':known?'Contrato relacionado, verificar expediente':item.exact?'Nombre completo en la descripción':'Nombre similar y referencia contractual';
+      if(item.inactive&&!linked)item.reason+=' · sin presupuesto ni ejecución';
+      if(owners?.size>1)flags.add('Contrato '+id+' asociado a varios códigos. Revisar el expediente.');
+      if(item.ambiguous)flags.add('Existen códigos con el mismo nombre o nombres similares. Verificá el código presupuestario.');
+      const advance=item.text.match(/\bANTICIPO\s+(?:DEL?\s+)?(\d{1,2})\b/);
+      item.advance=!!advance&&!/AMORTIZ|DESCUENTO/.test(item.text)&&/ANTICIPO\s+(?:DEL?\s+)?\d{1,2}\s*%/i.test(r.desc);
+      item.rate=item.advance?Number(advance[1]):0;
+      const est=item.text.match(/\bEST?IMACION\s+(?:NO\s*)?(\d+)/)||item.text.match(/\bETIMACION\s+(?:NO\s*)?(\d+)/);
+      item.kind=item.advance?'Anticipo '+item.rate+'%':est?'Estimación '+est[1]:'Pago';
+      if(item.extra)item.kind+=' · adicional '+item.extra;
+      const group=id||('Sin contrato · '+(r.exp||r.cheque));
+      if(!groups.has(group))groups.set(group,[]);
+      groups.get(group).push(item);matched.push(item);
+    }
+    const used=new Set(),summaries=[];
+    for(const [id,items] of groups){
+      const advances=items.filter(m=>m.advance),a=advances.length===1?advances[0]:null;
+      const pending=items.some(m=>m.status==='Por revisar');
+      const sum=items.reduce((n,m)=>n+m.r.cent,0);
+      const info={id,items,sum,pending,amort:0,advance:a?.r.cent,rate:a?.rate};
+      summaries.push(info);
+      if(advances.length>1)flags.add('Varios anticipos en '+id+'. Revisar antes de calcular saldos.');
+      const duplicates=new Set();
+      for(const m of items){
+        const signature=[m.r.exp,m.kind,m.r.cent,m.r.benef].join('|');
+        if(duplicates.has(signature))flags.add('Posible duplicación de '+m.kind+' en '+id+'. Revisá los números de cheque.');
+        duplicates.add(signature);
+        if(!m.kind.startsWith('Estimación')||!a||a.extra||!a.rate||!a.id||m.r.fecha<a.r.fecha||key.split('|').length!==5)continue;
+        const rate=m.extra?0:a.rate;
+        const gross=Math.round(m.r.cent*100/(100-rate));
+        const fits=history.filter((h,i)=>{
+          const value=i?h.dev:h.o.devengado;
+          const diff=(Date.parse(h.date)-Date.parse(m.r.fecha))/86400000;
+          return diff>=0&&diff<=15&&(!i||m.r.fecha>h.prev)&&Math.round(value*100)===gross&&Math.round((i?h.paid:h.o.pagado)*100)===gross;
+        });
+        if(fits.length===1&&!used.has(fits[0].date)){
+          m.gross=gross;m.amort=gross-m.r.cent;m.cut=fits[0].date;m.initial=!fits[0].prev;
+          used.add(m.cut);info.amort+=m.amort;
+        }
+      }
+      if(a&&a.rate&&key.split('|').length===5&&a.id&&!a.extra){
+        info.original=Math.round(a.r.cent*100/a.rate);
+        info.balance=a.r.cent-info.amort;
+        if(info.balance<0){flags.add('Amortización calculada superior al anticipo. Revisar.');info.balance=null}
+        else if(info.balance)flags.add('Anticipo con saldo estimado en '+id+'. Verificá las amortizaciones.');
+      }
+    }
+    return {summaries,matched,flags:[...flags]};
+  }
+  function setupContracts(s,key,o,rows){
+    const box=document.getElementById('ctPanel'),out=box.querySelector('.ctResult'),msg=box.querySelector('.ctMsg');
+    const refresh=box.querySelector('.ctRefresh'),pdf=box.querySelector('.ctPDF'),save=box.querySelector('.ctSave');
+    const summary=document.getElementById('ctSummary'),leaf=key.split('|').length===5;
+    const code=key.replaceAll('|','.'),assignment=code+' · '+o.nombre;
+    const money=c=>fcMoney(c/100);
+    let busy=false,loaded=false,res,data;
+    function lock(on){
+      busy=on;refresh.disabled=on;save.disabled=on;pdf.disabled=on||!loaded;
+      out.querySelectorAll('input').forEach(el=>el.disabled=on);
+    }
+    function render(doc){
+      res=doc;data=contractData(doc.filas,s,key,rows);
+      const {matched,summaries,flags}=data;
+      const confirmed=matched.filter(m=>m.assigned),pending=matched.filter(m=>m.status==='Por revisar');
+      const total=confirmed.reduce((n,m)=>n+m.r.cent,0);
+      const through=doc.hasta?fmtDate(doc.hasta):'sin fechas';
+      if(!doc.hasta||doc.hasta<s.periodEnd)flags.push('El archivo de cheques termina antes del corte presupuestario.');
+      if(pending.length)flags.push('Las propuestas requieren validación. No modifican el presupuesto.');
+      if(!matched.length)flags.push('Sin cheques identificados para esta ficha.');
+      if(o.devengado>o.pagado)flags.push('Devengado pendiente de pago en el corte: '+fcMoney(fcDelta(o.devengado,o.pagado)));
+      let uncovered=rows.filter(h=>h.dev>0&&!matched.some(m=>m.cut===h.date||(m.r.fecha>h.prev&&m.r.fecha<=h.date&&m.r.cent===Math.round(h.dev*100))));
+      if(uncovered.length)flags.push('Aumentos del devengado sin cheque de importe equivalente identificado: '+uncovered.length+'. Último corte: '+fmtDate(uncovered.at(-1).date)+'. Pueden agrupar varios pagos.');
+      summary.textContent=confirmed.length+' confirmados · '+(matched.length-confirmed.length)+' por verificar o derivados';
+      const heading='Corte '+fmtDate(s.periodEnd)+' · Archivo de cheques hasta '+through;
+      const totals='Cheques confirmados en Neon: '+confirmed.length+' · '+money(total);
+      let lines=[['title',code+' · '+o.nombre],['text',heading],['text','Vigente '+fcMoney(o.vigente)+'   Devengado '+fcMoney(o.devengado)+'   Pagado '+fcMoney(o.pagado)],['head',totals]];
+      let html='<p>'+esc(heading)+'</p><div class="ctTotal">'+esc(totals)+'</div>';
+      flags.forEach(v=>{html+='<p class="ctAlert">'+esc(v)+'</p>';lines.push(['text',v])});
+      const note='Estimaciones sujetas a revisión documental. El anticipo se infiere del porcentaje descrito. Se compara el bruto estimado con el devengado y pagado del corte posterior (máximo 15 días). En adicionales se prueba el importe íntegro. El primer saldo es acumulado. Los importes sugeridos o derivados no acreditan pagos de esta obra.';
+      for(const g of summaries){
+        const title=(g.id.startsWith('Sin contrato')?'':'Contrato ')+g.id;
+        const label=g.items.some(m=>!m.assigned)?'Escenario con coincidencias sin confirmar':'Asignaciones confirmadas';
+        const figures=[label,'Cheques identificados · '+money(g.sum)];
+        if(g.original!=null){
+          figures.push('Contrato original estimado · '+money(g.original),'Anticipo · '+money(g.advance),'Amortización estimada identificada · '+money(g.amort));
+          if(g.balance!=null)figures.push('Saldo estimado del anticipo · '+money(g.balance));
+        }
+        lines.push(['head',title],...figures.map(v=>['text',v]));
+        html+='<article class="fc-info"><h3>'+esc(title)+'</h3>'+figures.map(v=>'<div>'+esc(v)+'</div>').join('')+'</article>';
+        for(const m of g.items.slice().sort((a,b)=>b.r.fecha.localeCompare(a.r.fecha))){
+          const r=m.r,head=fmtDate(r.fecha)+' · Cheque '+r.cheque+' · '+money(r.cent);
+          const detail=[m.kind+' · '+m.status,'Beneficiario: '+(r.benef||'Sin identificar'),'Expediente '+(r.exp||'—')+' · Pago '+(r.pago||'—')+' · Tesorería '+(r.ref||'—'),m.reason,r.desc];
+          if(m.cut)detail.push((m.initial?'Saldo inicial disponible':'Movimiento del corte')+' '+fmtDate(m.cut)+' · '+money(m.gross)+' · Amortización estimada '+money(m.amort));
+          else if(m.kind.startsWith('Estimación'))detail.push('Sin amortización comprobable con los cortes de esta ficha.');
+          lines.push(['head',head],...detail.map(v=>['text',v]));
+          html+='<details class="fc-info"><summary>'+esc(head)+'<br>'+esc(detail[0])+'</summary>'+detail.slice(1).map(v=>'<p>'+esc(v)+'</p>').join('')+
+            (leaf&&!m.assigned?'<label><input type="checkbox" value="'+matched.indexOf(m)+'"> Vincular cheque '+esc(r.cheque)+' a '+esc(code)+'</label>':'')+'</details>';
+        }
+      }
+      out.innerHTML=html+'<p class="note-sm">'+esc(note)+'</p>';
+      lines.push(['text',note]);
+      pdf.onclick=()=>contractPDF(lines,code,s.periodEnd);
+      save.hidden=!leaf||matched.every(m=>m.assigned);
+      msg.textContent=!leaf?'Confirmá las asignaciones desde la ficha de la obra.':save.hidden?'':'Abrí cada cheque y marcá solo los que verificaste.';
+      loaded=true;
+    }
+    async function load(){
+      if(busy)return;
+      if(loaded&&out.querySelector('input:checked')&&!confirm('¿Recargar y descartar la selección sin guardar?'))return;
+      lock(true);msg.textContent='Consultando el consolidado anual…';
+      try{render(await window.readAnnualChecks(s.periodEnd.slice(0,4)))}
+      catch(e){msg.textContent='No se actualizó la consulta. '+e.message}
+      finally{lock(false)}
+    }
+    save.onclick=async()=>{
+      if(busy||!leaf||!res?.revision)return;
+      const selected=Array.from(out.querySelectorAll('input:checked'),el=>data.matched[Number(el.value)]).filter(m=>m&&!m.r.obra);
+      if(!selected.length){msg.textContent='Marcá al menos un cheque dentro de su detalle.';return}
+      if(!confirm('¿Confirmás vincular los cheques '+selected.map(m=>m.r.cheque).join(', ')+' a '+assignment+' en Neon? Verificá el contrato y el expediente.'))return;
+      lock(true);
+      try{
+        const edits=selected.map(m=>'C'+m.r.cheque.replace(/^0+/,''));
+        const saved=await window.assignChecks({revision:res.revision,desde:res.desde,hasta:res.hasta,solicitud:crypto.randomUUID(),edits,filas:selected.map(m=>({...m.r,obra:assignment}))});
+        if(!selected.every(m=>saved.filas.some(r=>r.cheque===m.r.cheque&&r.obra===assignment)))throw Error('Recargá para comprobar los vínculos.');
+        render(saved);msg.textContent='Asignaciones verificadas en Neon: '+selected.length;
+      }catch(e){msg.textContent='Guardado sin confirmar. '+e.message+' Recargá antes de reintentar.'}
+      finally{lock(false)}
+    };
+    refresh.onclick=load;
+    return ()=>{if(!loaded&&!busy)load()};
+  }
+  function contractPDF(lines,code,date){
+    const PDF=window.jspdf?.jsPDF||window.jsPDF;
+    if(!PDF){alert('Falta cargar el generador de PDF.');return}
+    const doc=new PDF({unit:'mm',format:'letter'});
+    let y=0;
+    function header(){
+      doc.setFont('helvetica','bold').setFontSize(11).setTextColor(20,49,79);
+      doc.text('TOTONICAPÁN   /   CONTRATOS Y PAGOS',15,15);
+      doc.text(date+'   |   '+doc.getNumberOfPages(),200,15,{align:'right'});y=26;
+    }
+    header();
+    for(const [type,line] of lines){
+      const bold=type!=='text',size=type==='title'?13:bold?11:10;
+      const style=()=>doc.setFont('helvetica',bold?'bold':'normal').setFontSize(size).setTextColor(25,49,75);
+      if(bold)y+=2;
+      if(bold&&y>246){doc.addPage();header()}
+      style();
+      for(const str of doc.splitTextToSize(String(line).replace(/—/g,'-'),184)){
+        if(y>263){doc.addPage();header();style()}
+        doc.text(str,15,y);y+=bold?6:5;
+      }
+      y+=1;
+    }
+    doc.save('Contratos_'+code+'_'+date+'.pdf');
   }
   function fcLabel(table){
     const heads=Array.from(table.querySelectorAll('th'),th=>th.textContent);
@@ -3376,12 +3569,13 @@ el('Read').onclick=()=>location.reload();
         cell('Saldo disponible',fmtQ(o.saldoDisponible),'g')+cell('Saldo por devengar',fmtQ(o.saldoPorDevengar),'saldoPorDevengar')+cell('Saldo por pagar',fmtQ(o.saldoPorPagar),'saldoPorPagar')+cell('% ejecutado',fmtPct(pct))+'</div>'+
       '<div class="fc-bigbar"><span style="width:'+Math.min(pct,100)+'%;background:'+tr.c+';"></span></div>'+
       '<p class="note-sm">Aumentos netos entre cortes. Pueden agrupar varias operaciones.</p>'+fcLast(fcRows(hist),'dev','Último aumento del devengado')+fcLast(fcRows(hist),'paid','Último aumento del pagado')+
-      '<div id="fcBank"><button type="button">Consultar cheques en Neon</button><div aria-live="polite"></div></div></section>'+
+      '<button id="ctOpen" type="button">Ver contratos y pagos</button><p id="ctSummary"></p></section>'+
       '<section hidden><div id="fcPlot"><div class="fc-tools"><select id="fcMode" aria-label="Mostrar cortes"><option value="changes">Solo cambios</option><option value="all">Todos los cortes</option><option value="month">Resumen mensual</option></select><select id="fcDays" aria-label="Período"><option value="0">Ejercicio al corte</option><option value="7">7 días</option><option value="15">15 días</option><option value="30">30 días</option><option value="90">90 días</option></select><button type="button" id="fcExpand">Ampliar</button></div><div class="fc-graph"><canvas id="fcChart"></canvas></div></div>'+
       '<p class="note-sm">Tocá un punto para ver los importes. Se incluye el último corte. Los cambios se calculan contra el corte anterior disponible, aunque esté oculto.</p><div class="fc-scroll"><table class="fc-t"><thead><tr><th>Corte</th><th>Vigente</th><th>Devengado</th><th>Pagado</th><th>% ejec.</th><th>Δ devengado</th><th>Δ pagado</th></tr></thead><tbody id="fcHistory"></tbody></table></div></section>'+
       '<section hidden id="fcLines"><div class="fc-h">Renglones presupuestarios</div><div class="fc-scroll"><table class="fc-t"><thead><tr><th>Renglón</th><th>Nombre</th><th class="num">Vigente</th><th class="num">Devengado</th><th class="num">Saldo disp.</th><th class="num">Por devengar</th><th class="num">Δ devengado</th></tr></thead><tbody>'+rg+'</tbody></table></div>'+
       '</section><section hidden><div class="fc-h">Seguimiento</div>'+tkh+
-      '<p class="note-sm">Datos de SNIP, comunidad, responsable y avance físico no vienen en el reporte de SICOIN; se mostrarán cuando existan fuentes verificadas.</p></section>';
+      '<p class="note-sm">Datos de SNIP, comunidad, responsable y avance físico no vienen en el reporte de SICOIN; se mostrarán cuando existan fuentes verificadas.</p></section>'+
+      '<section hidden id="ctPanel"><div class="fc-tools"><button class="ctRefresh" type="button">Actualizar cheques</button><button class="ctPDF" type="button" disabled>Informe PDF</button></div><div class="ctMsg" role="status"></div><div class="ctResult"></div><button type="button" class="ctSave" hidden>Confirmar selección en Neon</button></section>';
     var m=document.getElementById('fichaModal'); m.classList.add('open'); m.setAttribute('aria-hidden','false'); m.scrollTop=0; document.body.style.overflow='hidden';
     const body=document.getElementById('fichaBody'),get=id=>document.getElementById(id);
     const rows=fcRows(hist);
@@ -3389,9 +3583,9 @@ el('Read').onclick=()=>location.reload();
     get('fcTitle').title=o.nombre;
     const sections=Array.from(body.children);
     const tabs=get('fcTabs');
-    const bank=get('fcBank');
-    bank.querySelector('button').onclick=()=>fcBank(bank,s,key);
-    try{if(sessionStorage.getItem('clave_cuentas_codede'))fcBank(bank,s,key)}catch{}
+    const openContracts=setupContracts(s,key,o,rows);
+    get('ctOpen').onclick=()=>select(4);
+    try{if(sessionStorage.getItem('clave_cuentas_codede'))openContracts()}catch{}
     fcLabel(get('fcLines').querySelector('table'));
     const plot=get('fcPlot'),expand=get('fcExpand');
     function draw(){
@@ -3415,7 +3609,7 @@ el('Read').onclick=()=>location.reload();
       sections.forEach((el,j)=>el.hidden=i!==j);
       Array.from(tabs.children).forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
       body.scrollTop=0;
-      if(i===1)draw();
+      if(i===1)draw();if(i===4)openContracts();
     }
     Array.from(tabs.children).forEach((b,i)=>b.onclick=()=>select(i));
     if(chartFicha){chartFicha.destroy();chartFicha=null}
