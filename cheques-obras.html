@@ -381,10 +381,28 @@ if(municipalBridge){
  document.getElementById('key').parentElement.hidden=true;
  document.getElementById('cut').textContent='Abrí el consolidado anual. La app usará tu clave de reportes.';
 }
+const sessionName='clave_cuentas_codede';
+function sessionKey(){
+ if(municipalBridge)return '';
+ try{return sessionStorage.getItem(sessionName)||''}catch{return ''}
+}
+function reportKey(){return $('key').value.trim()||sessionKey()}
+if(sessionKey()){
+ $('key').placeholder='Clave disponible en esta pestaña';
+ $('cut').textContent='Abrí el consolidado anual con tu sesión de reportes.';
+}
 async function api(action,values={}){
- const key=$('key').value.trim();if(!municipalBridge&&!key)missingKey();
+ const key=municipalBridge?'':reportKey();if(!municipalBridge&&!key)missingKey();
  const response=municipalBridge?await municipalPost('cruces',{action,...values}):await fetch('https://br-fragrant-dew-bduj2wj3-chequesobras.compute.c-8.us-east-2.aws.neon.tech/cruces',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({action,...values})});
- const result=await response.json();if(!response.ok||!result.ok)throw Error(result.error||'No se confirmó la operación.');return result
+ if(!municipalBridge&&response.status===401){
+  try{if(sessionKey()===key)sessionStorage.removeItem(sessionName)}catch{}
+  $('key').value='';$('key').placeholder='Ingresá tu clave';missingKey()
+ }
+ const result=await response.json();if(!response.ok||!result.ok)throw Error(result.error||'No se confirmó la operación.');
+ if(!municipalBridge&&$('key').value.trim()===key){
+  try{sessionStorage.setItem(sessionName,key);$('key').value='';$('key').placeholder='Clave disponible en esta pestaña'}catch{}
+ }
+ return result
 }
 async function catalog(){
  if(!rows.length)throw Error('Primero cruzá o abrí una consulta.');
@@ -427,7 +445,7 @@ const portal='https://sicoingl.minfin.gob.gt';
 function stopPair(){clearInterval(interval);token=null;$('auto').disabled=false}
 $('auto').onclick=()=>{
  try{
- if(!municipalBridge&&$('autosave').checked&&!$('key').value.trim())missingKey();
+ if(!municipalBridge&&$('autosave').checked&&!reportKey())missingKey();
  const [from,to]=dates();if(from.slice(0,4)!==day.slice(0,4))throw Error('Para otro ejercicio usá archivos.');
  if($('autosave').checked){
  const probe=api('corte',{year:from.slice(0,4)});const before=uuid;probe.then(r=>{if(before!==uuid)return;$('cut').textContent=r.hasta?'Último corte guardado · '+dt(r.hasta)+'. Revisando el período solicitado.':'Primer corte de este ejercicio.'}).catch(e=>{$('cut').textContent=e.message})

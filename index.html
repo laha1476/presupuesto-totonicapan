@@ -6194,9 +6194,58 @@ function metrics(values){
  measures.forEach(([,label],i)=>{const c=node('div','');c.append(node('small',label),node('strong',asQ(values[i])));box.append(c)});
  return box;
 }
+const filesByExp=new Map();
+function expKey(cut,type,exp){
+ const n=String(exp??'').trim();
+ return /^[0-9]+$/.test(n)&&!/^0+$/.test(n)?[cut,type,n.replace(/^0+/,'')].join('|'):'';
+}
+function related(r){return filesByExp.get(expKey(end(),r.category,r.exp))||[]}
+function appendFiles(x,r){
+ const refs=related(r);
+ if(!refs.length)return;
+ x.append(node('strong',refs.length>1?'Varios documentos con ese expediente · revisar':'Referencia por expediente · verificar'));
+ for(const text of refs)x.append(node('div',text));
+}
+function indexAnnual(index,cut,data){
+ let rows=data,exp=0,labels=['Expediente','Contrato','Contratista','Original Q','Vigente Q','Proyectos Q','Ajustado Q','Inicio','Finalización','Fase','Estado','Contrato original'];
+ if(index!==1){
+  const wb=XLSX.read(data,{type:'base64',cellHTML:false,cellFormula:false});
+  const raw=wb.SheetNames.flatMap(n=>XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:'',blankrows:false}));
+  const h=raw.findIndex(r=>r.some(v=>/EXPEDIENTE|^ORDEN$/.test(norm(v)))&&r.some(v=>/NIT|PROVEEDOR|MONTO/.test(norm(v))));
+  if(h<0)return;
+  labels=raw[h];rows=raw.slice(h+1);
+  if(index===0){
+   labels=['Orden','Expediente','Proveedor','NOG','Creado','Pagado el','Anulado el','Monto pagado','Estado'];
+   rows=raw.slice(h+2).filter(r=>r[1]&&r[3]).map(r=>[1,3,6,7,8,10,11,13,17].map(k=>r[k]));
+  }
+  exp=labels.findIndex(v=>/^(NO |NUMERO DE )?EXPEDIENTE$/.test(norm(v)));
+  if(exp<0)return;
+ }
+ for(const row of rows){
+  const k=expKey(cut,index===1?'Contrato':'Orden',row[exp]);if(!k)continue;
+  const line=['Orden electrónica','Contrato','Orden ordinaria'][index]+' · '+row.map((v,i)=>v&&labels[i]?labels[i]+' '+v:'').filter(Boolean).join(' · ');
+  if(!filesByExp.has(k))filesByExp.set(k,[]);
+  const list=filesByExp.get(k);if(!list.includes(line))list.push(line);
+ }
+}
+function connectAnnual(){
+ const receive=window.receiveAnnual;
+ if(typeof receive!=='function'||receive.withFiles)return;
+ window.receiveAnnual=(i,cut,data)=>{
+  const ok=receive(i,cut,data);
+  if(ok){
+   try{indexAnnual(i,cut,data);if(source()===3&&end()===cut)projects()}
+   catch{msg('Revisá el listado de SICOIN GL por separado. No se completó el cruce por expediente.')}
+  }
+  return ok;
+ };
+ window.receiveAnnual.withFiles=true;
+}
+el('Date').addEventListener('change',()=>filesByExp.clear());
+
 function movement(r){
  const x=node('details','');x.className='gaLine';
- x.append(node('summary',r.category+' · Cheque '+(r.id||'—')+' · '+day(r.fecha)+' · '+asQ(r.cent)),node('strong',r.status+' · '+(r.possible?'Posible coincidencia':r.unlinked?'Sin vínculo único':'Código asignado')),node('small','Exp. '+(r.exp||'—')+' · '+r.name),node('div',r.detail));return x;
+ x.append(node('summary',r.category+' · Cheque '+(r.id||'—')+' · '+day(r.fecha)+' · '+asQ(r.cent)),node('strong',r.status+' · '+(r.possible?'Posible coincidencia':r.unlinked?'Sin vínculo único':'Código asignado')),node('small','Exp. '+(r.exp||'—')+' · '+r.name),node('div',r.detail));appendFiles(x,r);return x;
 }
 let report;
 function projects(){
@@ -6205,7 +6254,7 @@ function projects(){
  if(!snap){s.textContent='Sin corte de egresos disponible para esa fecha. Revisá el ejercicio o esperá a que termine la carga.';paginate();return}
  const {groups,pending}=consolidate(snap.rows,bank,end());
  const q=norm(el('Find').value);
- const has=r=>norm([r.id,r.exp,r.name,r.detail,r.category].join(' ')).includes(q);
+ const has=r=>norm([r.id,r.exp,r.name,r.detail,r.category].join(' ')).includes(q)||related(r).some(v=>norm(v).includes(q));
  view=groups.filter(g=>!q||norm([g.pid,g.title,g.program].join(' ')).includes(q)||g.items.some(x=>norm([x.name,x.key,x.activity].join(' ')).includes(q)||x.links.some(has)));
  const rest=pending.filter(has);
  report={cut:snap.periodEnd,rest};
@@ -6348,7 +6397,7 @@ function resetFile(){
 function refresh(){page=0;render()}
 el('Apply').onclick=()=>{if(!pending)return;records.set(key(),pending);resetFile();el('Source').selectedIndex=kind()?2:1;el('Find').value='';msg('Listado cargado para esta página.');refresh()};
 el('Import').onclick=()=>{el('Upload').hidden=false;el('Title').textContent='Consultar archivo · '+title();msg('')};
-el('Projects').onclick=()=>{if(!valid())return msg('Revisá el corte.');el('Source').selectedIndex=3;el('Find').value='';refresh();return queryBank(true)};
+el('Projects').onclick=()=>{connectAnnual();if(!valid())return msg('Revisá el corte.');el('Source').selectedIndex=3;el('Find').value='';refresh();return queryBank(true)};
 el('Checks').onclick=()=>queryBank(false);
 async function queryBank(all){
  if(!valid())return msg('Revisá el corte.');
