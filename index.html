@@ -5999,12 +5999,17 @@ $('File').onchange=async()=>{
 #gestionAnual #gaResult{display:grid;gap:8px}
 #gestionAnual #gaStats{background:#e5eef7;border-radius:8px;padding:10px}
 #gestionAnual [hidden]{display:none!important}
+#gestionAnual .gaMetrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:7px;margin:10px 0}
+#gestionAnual .gaMetrics>div{background:#eef4fa;border-radius:8px;padding:9px}
+#gestionAnual .gaLine{border-top:1px solid #dde3ea;margin-top:10px;padding:6px 0}
+#gestionAnual .gaLine summary{color:#174f92}
+#gestionAnual .gaBox{min-width:0}
 </style>
 <dialog id="gestionAnual" aria-label="Órdenes de compra y contratos">
 <div class="gaTop"><strong>Órdenes de compra y contratos</strong><button id="gaClose" type="button">Cerrar</button></div>
 <div class="gaBody">
-<div class="gaFlex"><label>Consulta<select id="gaType"><option>Órdenes de compra</option><option>Contratos</option></select></label><label>Del 1 de enero al<input id="gaDate" type="date"></label></div>
-<div class="gaFlex"><button id="gaChecks" class="gaBlue">Consultar cheques del año</button><button id="gaImport">Cargar listado de SICOIN</button></div>
+<div class="gaFlex"><label>Consulta<select id="gaType"><option>Órdenes de compra</option><option selected>Contratos</option></select></label><label>Del 1 de enero al<input id="gaDate" type="date"></label></div>
+<small id="gaHint">Solo consulta · Fichas por contrato y movimientos del año. No se modifica SICOIN GL.</small><div class="gaFlex"><button id="gaChecks" class="gaBlue">Consultar cheques del año</button><button id="gaImport">Abrir Excel o CSV de SICOIN</button></div>
 <div id="gaUpload" class="gaBox" hidden>
 <strong id="gaTitle"></strong><small>Usá un listado de Totonicapán con una fila por expediente. Se lee en este dispositivo y se conserva mientras esta página siga abierta. No se modifica SICOIN ni el presupuesto.</small>
 <input id="gaFile" type="file" accept=".xlsx,.xls,.csv">
@@ -6013,10 +6018,10 @@ $('File').onchange=async()=>{
 <div id="gaMap" class="gaFlex"></div>
 <button id="gaPreview">Revisar listado</button>
 <div id="gaReport"></div>
-<button id="gaApply" class="gaBlue" hidden>Confirmar listado de Totonicapán</button>
+<button id="gaApply" class="gaBlue" hidden>Ver listado de Totonicapán</button>
 </div></div>
 <div id="gaMsg" role="status"></div>
-<div class="gaFlex"><label>Origen<select id="gaSource"><option>Cheques por categoría</option><option>Expedientes del listado</option></select></label><label>Buscar<input type="search" id="gaFind" placeholder="Número, proveedor, NOG…"></label></div>
+<div class="gaFlex"><label>Origen<select id="gaSource"><option>Cheques por categoría</option><option>Expedientes del listado</option><option selected id="gaCards">Fichas de contratos</option></select></label><label>Buscar<input type="search" id="gaFind" placeholder="Número, proveedor, NOG…"></label></div>
 <div id="gaStats"></div>
 <div class="gaFlex"><button id="gaExport">Exportar Excel</button><button id="gaPrev">Anterior</button><span id="gaPage"></span><button id="gaNext">Siguiente</button></div>
 <div id="gaResult"></div>
@@ -6043,7 +6048,7 @@ function chequeRows(list,kind,end){
  const hits=[];
  for(const r of list){
   if(!groups.includes(norm(String(r.desc||'').split('·')[1]))||!date(r.fecha)||r.fecha<end.slice(0,4)+'-01-01'||r.fecha>end)continue;
-  hits.push({fecha:r.fecha,id:String(r.cheque||''),exp:r.exp||'',name:r.benef||'',detail:r.desc||'',nog:'',status:r.estado||'',cent:Number.isSafeInteger(r.cent)?r.cent:null,obra:r.obra||''});
+  hits.push({pago:r.pago||'',ref:r.ref||'',fecha:r.fecha,id:String(r.cheque||''),exp:r.exp||'',name:r.benef||'',detail:r.desc||'',nog:'',status:r.estado||'',cent:Number.isSafeInteger(r.cent)?r.cent:null,obra:r.obra||''});
  }
  return hits;
 }
@@ -6058,12 +6063,106 @@ const node=(tag,s)=>{const x=document.createElement(tag);x.textContent=s;return 
 let book,grid,pending,page=0,view=[],fileEpoch=0;
 const checks=new Map(),records=new Map();
 function valid(){return !!date(end())&&end()<=today()&&end()>='2000-01-01'}
+const extras=[
+ ['inicio','Inicio',/^FECHA (DE )?INICIO$|^INICIO$/,'date'],
+ ['vence','Vencimiento',/^(FECHA (DE )?)?(FIN|FINALIZACION|TERMINACION|VENCIMIENTO)$/,'date'],
+ ['ampl','Ampliaciones',/AMPLIACION|PRORROGA/],
+ ['mod','Modificaciones',/MODIFICACION|ADEND/],
+ ['vig','Monto vigente',/^(MONTO |VALOR )?(VIGENTE|ACTUALIZADO)$/,'money'],
+ ['anti','Anticipo',/^(MONTO (DE |DEL )?)?ANTICIPO(S)?( Q)?$/,'money'],
+ ['esti','Estimaciones',/ESTIMACION/],
+ ['pago','Pagado según listado',/^(TOTAL |MONTO )?(PAGADO|PAGOS EFECTUADOS)( Q)?$/,'money'],
+ ['saldo','Saldo pendiente',/^SALDO( PENDIENTE| POR PAGAR)?( Q)?$/,'money']
+];
+const listFields=()=>kind()?[...fields,...extras]:fields;
+const refId=s=>{const m=norm(s).match(/^(?:CONTRATO )?(?:(?:NO|NUMERO|NRO) )?(\d{1,8}) (20\d\d)$/);return m?Number(m[1])+'-'+m[2]:''};
+function contracts(rows,docs){
+ const cards=[],index=new Map(),numbers=new Map();
+ function add(id,doc){
+  const c={id,doc,lines:[],fecha:doc?.fecha||'',sum:0,count:0};
+  cards.push(c);if(id){if(!index.has(id))index.set(id,[]);index.get(id).push(c)}return c;
+ }
+ for(const d of docs)add(refId(d.id),d);
+ for(const r of rows){const n=r.id.replace(/^0+/,'');if(n&&r.status==='Conciliado')numbers.set(n,(numbers.get(n)||0)+1)}
+ for(const r of rows){
+  const t=norm(r.detail);
+  const refs=[...t.matchAll(/\bCONTRATO (ADICIONAL )?(?:(?:NO|NUMERO|NRO) )?(\d{1,8}) (20\d\d)\b/g)];
+  const ids=extra=>[...new Set(refs.filter(m=>!!m[1]===extra).map(m=>Number(m[2])+'-'+m[3]))];
+  const base=ids(false),extra=ids(true);
+  const id=base.length===1?base[0]:!base.length&&extra.length===1?extra[0]:'';
+  const options=index.get(id)||[];
+  const match=options.filter(c=>c.doc?.exp&&c.doc.exp===String(r.exp));
+  const c=options.length===1?options[0]:match.length===1?match[0]:add(options.length?'':id,null);
+  const diff=c.doc?.exp&&r.exp&&String(r.exp)!==c.doc.exp;
+  const label=(extra.length?'Adicional '+extra.join(', ')+' · ':'')+(/\bANTICIPO\b/.test(t)?'Anticipo':/\bESTIMACION|\bETIMACION/.test(t)?'Estimación':'Otro movimiento');
+  const reason=r.status!=='Conciliado'?r.status||'Estado desconocido':!id||!c.id?'Revisar referencia':diff?'Expediente distinto':extra.length&&base.length?'Contrato adicional':numbers.get(r.id.replace(/^0+/,''))!==1?'Número repetido o ausente':r.cent==null||r.cent<0?'Revisar importe':'';
+  c.lines.push({...r,label,reason});
+  if(!reason){c.sum+=r.cent;c.count++}
+  if(c.fecha<r.fecha)c.fecha=r.fecha;
+ }
+ for(const c of cards)c.lines.sort((a,b)=>b.fecha.localeCompare(a.fecha));
+ return cards;
+}
+function amount(c){return c.count&&Number.isSafeInteger(c.sum)?money(c.sum):'Sin subtotal'}
+function cardFor(c){
+ const d=c.doc,card=node('details','');card.className='gaBox';
+ const label=d?'Contrato '+d.id:c.id?'Referencia '+c.id:'Revisar cheque '+(c.lines[0]?.id||'s/n');
+ card.append(node('summary',label+' · '+(d?money(d.cent):c.lines.length+' movimiento(s)')));
+ const first=c.lines[0];
+ card.append(node('strong',d?.obra||d?.detail||first?.obra||first?.name||first?.detail?.split('·').pop()||'Sin descripción'));
+ if(d){
+  card.append(node('div','Contratista · '+(d.name||'Sin dato')),node('small',['Exp. '+(d.exp||'—'),day(d.fecha),d.status,d.nog?'NOG/NPG '+d.nog:''].filter(Boolean).join(' · ')));
+  if(d.obra&&d.detail)card.append(node('div',d.detail));
+  const grid=node('div','');grid.className='gaMetrics';
+  for(const [k,title] of extras){const cell=node('div','');cell.append(node('small',title),node('strong',d[k]||'Sin dato'));grid.append(cell)}
+  card.append(grid,node('small','Importes y plazos del archivo importado. El saldo se muestra solo si está informado.'));
+ }else card.append(node('small','Referencia tomada de cheques. Cargá el listado para consultar el monto contratado, los plazos y el saldo.'));
+ const last=c.lines.find(r=>!r.reason);
+ if(last)card.append(node('div','Último cheque incluido · '+day(last.fecha)+' · '+money(last.cent)),node('strong','Subtotal de cheques conciliados · '+amount(c)));
+ if(!first)card.append(node('small','Sin cheques relacionados en la consulta actual.'));
+ for(const r of c.lines){
+  const box=node('details','');box.className='gaLine';
+  box.append(node('summary',r.label+(r.reason?' · Excluido ('+r.reason+')':'')+' · '+day(r.fecha)+' · '+money(r.cent)),node('strong','Cheque '+(r.id||'—')+' · '+r.status),node('div',r.name),node('small',['Exp. '+(r.exp||'—'),r.pago?'Pago '+r.pago:'',r.ref?'Tesorería '+r.ref:''].filter(Boolean).join(' · ')),node('div',r.detail));
+  if(r.reason)box.append(node('strong','Fuera del subtotal · '+r.reason));
+  card.append(box);
+ }
+ return card;
+}
+function fichas(){
+ const year=end().slice(0,4),bank=checks.get(year),file=records.get(key()),q=norm(el('Find').value);
+ const docs=file?.hasta===end()?file.rows:[];
+ const all=valid()?contracts(chequeRows(bank?.filas||[],1,end()),docs):[];
+ view=all.filter(c=>norm([c.id,...Object.values(c.doc||{}),...c.lines.flatMap(r=>Object.values(r))].join(' ')).includes(q)).sort((a,b)=>b.fecha.localeCompare(a.fecha));
+ const stats=el('Stats');stats.replaceChildren();
+ if(!valid())stats.textContent='Revisá la fecha de corte.';
+ else if(!file&&!bank)stats.textContent='Consultá los cheques del año o cargá un listado de contratos para ver las fichas.';
+ else{
+  const n=view.filter(c=>c.doc).length,u=view.filter(c=>!c.id&&!c.doc).length;
+  stats.append(node('strong',n+' del listado · '+(view.length-n-u)+' referencias sin listado · '+u+' por revisar'),node('small','Desde el 1 de enero hasta '+day(end())+' · '+(bank?'Cheques hasta '+(bank.hasta?day(bank.hasta):'fecha desconocida'):'Cheques sin consultar')),node('small','Las referencias por texto son orientativas. Los subtotales de cheques no confirman pagos contractuales ni se descuentan del saldo.'));
+  if(file&&file.hasta!==end())stats.append(node('strong','Listado oculto. Volvé al corte '+day(file.hasta)+' o cargá el archivo del nuevo corte.'));else if(file)stats.append(node('small',file.name+' · contratos por fecha del documento. Los importes corresponden al corte del archivo.'));
+  if(bank&&(!bank.hasta||bank.hasta<end()))stats.append(node('strong','Cobertura de cheques incompleta o sin verificar.'));
+ }
+ paginate();const out=el('Result');out.replaceChildren();
+ for(const c of view.slice(page*20,page*20+20))out.append(cardFor(c));
+}
+function exportCards(){
+ const wb=XLSX.utils.book_new();
+ const add=(name,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),name);
+ add('Fichas',[['Corte','Contrato o referencia','Expediente','Fecha','Contratista','Obra','Descripción','Estado','Monto contratado Q',...extras.map(x=>x[1]),'Subtotal orientativo cheques Q','Origen'],...view.map(c=>{const d=c.doc;return [end(),d?.id||c.id,d?.exp||'',d?.fecha||'',d?.name||'',d?.obra||'',d?.detail||'',d?.status||'',d?d.cent/100:'',...extras.map(([k])=>d?.[k]||''),c.count?c.sum/100:'',d?'Listado':'Texto de cheques']})]);
+ add('Cheques',[['Referencia orientativa','Cheque','Expediente','Fecha','Beneficiario','Tipo','Estado','Monto Q','Exclusión del subtotal','Descripción'],...view.flatMap(c=>c.lines.map(r=>[c.doc?.id||c.id,r.id,r.exp,r.fecha,r.name,r.label,r.status,r.cent==null?'':r.cent/100,r.reason,r.detail]))]);
+ XLSX.writeFile(wb,'Consulta-contratos-'+end()+'.xlsx');
+}
+
+function paginate(){
+ const pages=Math.max(1,Math.ceil(view.length/20));page=Math.max(0,Math.min(page,pages-1));
+ el('Page').textContent=(page+1)+' / '+pages;el('Prev').disabled=!page;el('Next').disabled=page+1>=pages;el('Export').disabled=!view.length;
+ }
 function render(){
+ if(kind()&&source()===2)return fichas();
  const data=source()?records.get(key()):checks.get(end().slice(0,4));
  const q=norm(el('Find').value),first=end().slice(0,4)+'-01-01';
  view=!valid()||!data?[]:(source()?data.rows.filter(r=>r.fecha>=first&&r.fecha<=end()):chequeRows(data.filas,kind(),end())).filter(r=>norm(Object.values(r).join(' ')).includes(q)).sort((a,b)=>b.fecha.localeCompare(a.fecha));
- const pages=Math.max(1,Math.ceil(view.length/20));page=Math.max(0,Math.min(page,pages-1));
- el('Page').textContent=(page+1)+' / '+pages;el('Prev').disabled=!page;el('Next').disabled=page+1>=pages;el('Export').disabled=!view.length;
+ paginate();
  const stats=el('Stats');stats.replaceChildren();
  if(!valid())stats.textContent='Elegí una fecha válida hasta hoy.';
  else if(!data)stats.textContent=source()?'Cargá el listado del ejercicio seleccionado.':'Consultá el archivo anual de cheques guardado en Neon.';
@@ -6097,7 +6196,7 @@ const fields=[
 function invalidate(){pending=null;el('Apply').hidden=true;el('Report').textContent=''}
 function mapHeaders(){
  invalidate();const row=grid[Number(el('Head').value)-1]||[],box=el('Map');box.replaceChildren();
- for(const [k,label,re] of fields){
+ for(const [k,label,re] of listFields()){
   const l=node('label',label),sel=node('select','');sel.id='gaCol'+k;sel.add(new Option('Sin asignar',''));
   row.forEach((v,i)=>{if(String(v??'').trim())sel.add(new Option((i+1)+' · '+v,i))});
   const idx=row.findIndex(x=>re.test(norm(x)));if(idx>=0)sel.value=String(idx);
@@ -6111,7 +6210,7 @@ function sheet(){
   if(range.e.r>80000||range.e.c>300||(range.e.r+1)*(range.e.c+1)>1600000)throw Error('Hoja demasiado extensa. Elegí una tabla de expedientes.');
   grid=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:true,range:0,blankrows:true});
   if(!grid.length)throw Error('Hoja vacía.');
-  let best=-1,idx=0;grid.slice(0,70).forEach((r,i)=>{const score=fields.filter(f=>r.some(v=>f[2].test(norm(v)))).length;if(score>best){idx=i;best=score}});
+  let best=-1,idx=0;grid.slice(0,70).forEach((r,i)=>{const score=listFields().filter(f=>r.some(v=>f[2].test(norm(v)))).length;if(score>best){idx=i;best=score}});
   el('Head').value=idx+1;mapHeaders();el('Config').hidden=false;msg('Revisá las columnas marcadas con * y la fecha del documento.');
  }catch(e){msg(e.message)}
 }
@@ -6128,7 +6227,7 @@ el('File').onchange=async()=>{
 el('Sheet').onchange=sheet;el('Head').oninput=mapHeaders;
 el('Preview').onclick=()=>{
  invalidate();if(!valid())return msg('Revisá el corte.');
- const cols=Object.fromEntries(fields.map(([k])=>[k,el('Col'+k).value]));
+ const cols=Object.fromEntries(listFields().map(([k])=>[k,el('Col'+k).value]));
  const used=Object.values(cols).filter(x=>x!=='');
  if(['id','fecha','cent'].some(k=>cols[k]==='')||new Set(used).size!==used.length)return msg('Asigná número, fecha y monto en columnas distintas y sin repetir.');
  const start=+el('Head').value;
@@ -6136,8 +6235,14 @@ el('Preview').onclick=()=>{
  const seen=new Map(),rows=[],bad=[];let outside=0,dups=0;
  for(let i=start;i<grid.length;i++){
   const a=grid[i];if(!a.some(x=>String(x).trim()))continue;
-  const r={};for(const [k] of fields)r[k]=String(a[cols[k]]??'').trim();
+  const r={};for(const [k] of listFields())r[k]=String(a[cols[k]]??'').trim();
   r.fecha=date(a[cols.fecha]);r.cent=cents(a[cols.cent]);
+  if(kind())for(const [k,label,,type] of extras){
+   if(!r[k]||!type)continue;
+   const v=a[cols[k]];
+   if(type==='date'){const dt=date(v);r[k]=dt?day(dt):'Revisar · '+r[k]}
+   else{const n=cents(v);r[k]=n===null?'Revisar · '+r[k]:money(n)}
+  }
   if(!r.id||!r.fecha||r.cent===null){bad.push(i+1);continue}
   if(r.fecha>end()||r.fecha<end().slice(0,4)+'-01-01'){outside++;continue}
   const id=JSON.stringify([r.id,r.exp]),sign=JSON.stringify(r);
@@ -6154,8 +6259,8 @@ function resetFile(){
  ++fileEpoch;invalidate();grid=null;book=null;el('File').value='';el('Upload').hidden=el('Config').hidden=true;
 }
 function refresh(){page=0;render()}
-el('Apply').onclick=()=>{if(!pending)return;records.set(key(),pending);resetFile();el('Source').selectedIndex=1;el('Find').value='';msg('Listado cargado para esta página.');refresh()};
-el('Import').onclick=()=>{el('Upload').hidden=false;el('Title').textContent='Importar · '+title();msg('')};
+el('Apply').onclick=()=>{if(!pending)return;records.set(key(),pending);resetFile();el('Source').selectedIndex=kind()?2:1;el('Find').value='';msg('Listado cargado para esta página.');refresh()};
+el('Import').onclick=()=>{el('Upload').hidden=false;el('Title').textContent='Consultar archivo · '+title();msg('')};
 el('Checks').onclick=async()=>{
  if(!valid())return msg('Revisá el corte.');
  const year=end().slice(0,4);el('Checks').disabled=true;msg('Consultando cheques de '+year+'…');
@@ -6166,11 +6271,11 @@ el('Checks').onclick=async()=>{
  try{data=await window.readAnnualChecks(year)}finally{if(reopen&&!dialog.open)dialog.showModal()}
   if(!Array.isArray(data.filas))throw Error();
   checks.set(year,data);
-  if(year===end().slice(0,4)){el('Source').selectedIndex=0;el('Find').value='';msg('Consulta de Neon · sin cambios en el presupuesto.');refresh()}
+  if(year===end().slice(0,4)){el('Source').selectedIndex=kind()?2:0;el('Find').value='';msg('Consulta de Neon · sin cambios en el presupuesto.');refresh()}
  }catch{msg('No se pudo actualizar la consulta anual. Se conserva la vista anterior.')}
  finally{el('Checks').disabled=false}
 };
-el('Type').onchange=()=>{resetFile();el('Find').value='';msg('');refresh()};
+el('Type').onchange=()=>{resetFile();el('Cards').hidden=el('Cards').disabled=!kind();el('Hint').hidden=!kind();el('Source').selectedIndex=kind()?2:0;el('Find').value='';msg('');refresh()};
 el('Date').onchange=()=>{invalidate();msg('');refresh()};
 el('Source').onchange=()=>{el('Find').value='';refresh()};
 el('Find').oninput=refresh;
@@ -6178,6 +6283,7 @@ el('Prev').onclick=()=>{page--;render()};el('Next').onclick=()=>{page++;render()
 el('Export').onclick=()=>{
  if(!view.length)return;
  try{
+  if(kind()&&source()===2)return exportCards();
   const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet([[title(),el('Source').value,'Desde',end().slice(0,4)+'-01-01','Hasta',end()],['Fecha',source()?'Número':'Cheque','Expediente','Proveedor / contratista','NOG / NPG','Estado','Monto Q','Descripción','Obra'],...view.map(r=>[r.fecha,r.id,String(r.exp),r.name,r.nog,r.status,r.cent==null?'':r.cent/100,r.detail,r.obra])]);
   XLSX.utils.book_append_sheet(wb,ws,'Consulta');XLSX.writeFile(wb,(kind()?'Contratos':'Ordenes')+'-'+(source()?'listado':'cheques')+'-'+end()+'.xlsx');
  }catch{msg('No se pudo generar el Excel.')}
