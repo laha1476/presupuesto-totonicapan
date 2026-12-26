@@ -15,6 +15,38 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unpack reviewed source
         run: unzip -q ios-source.zip
+      - name: Bundle current SICOIN helper and export compliance
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import plistlib, re
+          root = Path.cwd()
+          source = root / 'municipal-safari-piloto.user.js'
+          target = root / 'ios/App/Resources/SicoinNative.js'
+          helper = source.read_text()
+          previous = target.read_text()
+          version = re.search(r"const VERSION='([^']+)';", helper).group(1)
+          assert re.search(r'@version\s+' + re.escape(version) + r'\s', helper)
+          guard = "if(window!==top||document.getElementById('totoReportes'))return;"
+          assert helper.count(guard) == 1
+          helper = helper.replace(guard, "if(window!==top||location.origin!=='https://sicoingl.minfin.gob.gt'||!['/presentacion/general/frmlistaejercicios.aspx','/presentacion/menu/index.html'].includes(location.pathname.toLowerCase())||document.getElementById('totoReportes'))return;")
+          start = previous.index("Object.defineProperty(window,'totoNativeImportXLS'")
+          end = previous.index('// Native import ends here.') + len('// Native import ends here.')
+          adapter = previous[start:end]
+          assert helper.count('fileButton.onclick=()=>fileInput.click();') == 1
+          helper = helper.replace('fileButton.onclick=()=>fileInput.click();', adapter + '\nfileButton.onclick=()=>fileInput.click();')
+          anchor = "conn.post('accounts-report',{report});"
+          assert helper.count(anchor) == 1
+          helper = helper.replace(anchor, anchor + "\n  window.webkit?.messageHandlers?.municipal?.postMessage({action:'showDashboard'});")
+          target.write_text(helper)
+          plist_path = root / 'ios/App/Info.plist'
+          plist = plistlib.loads(plist_path.read_bytes())
+          plist['ITSAppUsesNonExemptEncryption'] = False
+          plist['MunicipalHelperVersion'] = version
+          plist_path.write_bytes(plistlib.dumps(plist))
+          print('Bundled SICOIN helper ' + version + '; native transfer adapter preserved.')
+          PY
       - name: Check JavaScript
         working-directory: ios
         run: node Tests/native.test.cjs && node Tests/transfer-regression.cjs
