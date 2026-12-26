@@ -11,7 +11,7 @@ if(location.hash.startsWith('#ia=')){
 }
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Panel de Ejecución Presupuestaria — Totonicapán</title>
+<title>Presupuesto Totonicapán — análisis y seguimiento en Neon</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,500;0,600;0,700;1,500&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <script>window.__API="https://br-fragrant-dew-bduj2wj3-presupuesto.compute.c-8.us-east-2.aws.neon.tech";
@@ -584,6 +584,11 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 .q-prog{height:8px;background:var(--rule);border-radius:99px;overflow:hidden;margin-top:6px;max-width:420px;}
 .q-prog i{display:block;height:100%;background:var(--gold,#B8892B);transition:width .2s;}
 @keyframes toastIn{from{opacity:0;transform:translateY(-8px);}to{opacity:1;transform:none;}}
+
+.seg-sync{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--paper-2);padding:14px;border:1px solid var(--rule);border-radius:10px;margin:0 0 18px}
+.seg-sync [role=status]{flex:1;min-width:220px;font-size:14px;line-height:1.5;color:var(--ink)}
+.seg-sync button{font-size:14px}.tk-body .fld{font-size:14px}.tk-body input,.tk-body textarea,.tk-body select{font-size:16px}
+@media(max-width:700px){.seg-sync button{flex:1}.seg-sync [role=status]{flex-basis:100%}}
 </style>
 <link rel="stylesheet" href="reports-center.css?v=1.0.0">
 </head>
@@ -2422,7 +2427,8 @@ el('Read').onclick=()=>location.reload();
   }
   function prevSnapshot(){
     var idx = state.snapshots.findIndex(function(x){ return x.periodEnd === (currentSnapshot()||{}).periodEnd; });
-    return idx>0 ? state.snapshots[idx-1] : null;
+    var cur=currentSnapshot(), prev=idx>0?state.snapshots[idx-1]:null;
+    return comparablePeriods(prev,cur)?prev:null;
   }
   function totals(snap){
     var t = {asignado:0,modificado:0,vigente:0,preCompromiso:0,compromiso:0,devengado:0,pagado:0,saldoDisponible:0,saldoPorDevengar:0,saldoPorPagar:0};
@@ -3008,7 +3014,7 @@ el('Read').onclick=()=>location.reload();
   function daysBetween(a,b){ return Math.round((new Date(b+'T00:00:00')-new Date(a+'T00:00:00'))/86400000); }
   function abbr(n,max){ n=String(n||'').replace(/\s+/g,' ').trim(); return n.length>max ? n.slice(0,max-1)+'…' : n; }
   function isSinDev(o){ return o.vigente>0 && o.devengado===0 && !/SIN ACTIVIDAD|SIN OBRA/i.test(o.nombre); }
-  function estadoLabel(e){ return {pendiente_sin_iniciar:'Sin devengado',en_ejecucion:'En ejecución',completado:'Completado',sin_asignacion:'Sin asignación'}[e]||e; }
+  function estadoLabel(e){ return {pendiente_sin_iniciar:'Sin devengado',en_ejecucion:'En ejecución',completado:'Ejecución financiera ≥99.5%',sin_asignacion:'Sin asignación'}[e]||e; }
 
   /* ---- lista plana de obras con su contexto, y búsqueda por clave ---- */
   function flat(snap){
@@ -3024,7 +3030,7 @@ el('Read').onclick=()=>location.reload();
         });
       }
       if(py.actividades) py.actividades.forEach(function(a){ add(a.obras||[], a); });
-      else if(py.obras) add(py.obras, null);
+      if(py.obras) add(py.obras, null);
     }); }); });
     snap._flat = out;
     return out;
@@ -3879,13 +3885,76 @@ el('Read').onclick=()=>location.reload();
       V4.metaOk=true; var m={}; (r.data||[]).forEach(function(x){ m[String(x.period_end).slice(0,10)]=x; }); return m;
     }catch(e){ V4.metaOk=false; return {}; }
   }
-  async function loadTasks(){
-    try{
-      var r=await neonClient.from('budget_seguimiento').select('*').order('actualizado_en',{ascending:false}).range(0,1999);
-      if(r.error) throw r.error;
-      V4.tasksOk=true; V4.tasks=(r.data||[]).map(function(t){ if(typeof t.comentarios==='string'){ try{t.comentarios=JSON.parse(t.comentarios);}catch(e){t.comentarios=[];} } if(!Array.isArray(t.comentarios)) t.comentarios=[]; return t; });
-    }catch(e){ V4.tasksOk=false; V4.tasks=[]; }
+  var taskSync={reading:null,writing:false,dirty:false,last:0,error:'',ready:false};
+  function updateTaskSyncStatus(){
+    var el=document.getElementById('segSyncStatus');if(!el)return;
+    el.textContent=taskSync.writing?'Guardando en Neon…':taskSync.reading?'Consultando Neon…':taskSync.dirty?'Tienes cambios sin guardar. La actualización automática está pausada.':taskSync.error?'No se pudo actualizar. Se conserva la última consulta: '+taskSync.error:taskSync.last?'Guardado en Neon · última consulta '+new Date(taskSync.last).toLocaleTimeString('es-GT',{hour:'2-digit',minute:'2-digit',timeZone:'America/Guatemala'})+'. Se actualiza al volver a la app.':'Consultando seguimiento en Neon…';
+    el.style.color=taskSync.error?'var(--bad)':'var(--ink)';
   }
+  async function loadTasks(force){
+    if(taskSync.reading)return taskSync.reading;
+    taskSync.reading=(async function(){
+      try{
+        var all=[];
+        for(var offset=0;offset<100000;offset+=1000){
+          var r=await neonClient.from('budget_seguimiento').select('*').order('id',{ascending:true}).range(offset,offset+999);
+          if(r.error)throw r.error;
+          if(!Array.isArray(r.data))throw new Error('La respuesta no contiene una lista válida.');
+          all=all.concat(r.data);
+          if(r.data.length<1000)break;
+          if(offset===99000)throw new Error('La consulta es demasiado grande; no se mostrará una lista incompleta.');
+        }
+        if(!force && taskSync.last && taskEditing())return false;
+        V4.tasks=all.map(function(t){
+          if(typeof t.comentarios==='string'){try{t.comentarios=JSON.parse(t.comentarios);}catch(e){t.comentarios=[];}}
+          if(!Array.isArray(t.comentarios))t.comentarios=[];
+          return t;
+        });
+        V4.tasksOk=true;taskSync.last=Date.now();taskSync.error='';return true;
+      }catch(e){
+        taskSync.error=e.message||'Revisa tu conexión.';
+        if(!taskSync.last)V4.tasksOk=false;
+        return false;
+      }
+    })();
+    updateTaskSyncStatus();
+    try{return await taskSync.reading;}finally{taskSync.reading=null;updateTaskSyncStatus();}
+  }
+  function taskEditing(){
+    return taskSync.dirty || taskSync.writing || !!document.querySelector('#taskModal.open') || !!document.querySelector('#segBody details[open]');
+  }
+  async function refreshTaskSync(manual){
+    if(document.hidden||!taskSync.ready||taskSync.writing)return;
+    if(taskEditing()){
+      if(!manual)return;
+      if(!confirm('Hay una tarea abierta o cambios sin guardar. ¿Actualizar y descartar la edición local?'))return;
+      taskSync.dirty=false;closeMd('taskModal');
+    }
+    if(await loadTasks()){if(!taskEditing()){renderSeguim();updatePills();}}
+    else updateTaskSyncStatus();
+  }
+  function exportTaskSync(){
+    var list=(V4.tasks||[]),wb=XLSX.utils.book_new();
+    var rows=[['Seguimiento municipal — consulta de Neon'],['Última consulta',taskSync.last?new Date(taskSync.last).toISOString():'Sin confirmar'],['Advertencia',taskSync.error||''],[],
+      ['ID','Título','Responsable','Fecha límite','Estado','Corte','Obra','Detalle','Evidencia','Comentarios','Actualizado en']];
+    list.forEach(function(t){rows.push([String(t.id),t.titulo,t.responsable,t.fecha_limite,t.estado,t.corte,t.obra_label,t.detalle,t.evidencia,(t.comentarios||[]).map(function(c){return (c.autor||'')+' · '+(c.fecha||'')+' · '+(c.texto||'');}).join('\n'),t.actualizado_en]);});
+    var ws=XLSX.utils.aoa_to_sheet(rows);ws['!cols']=[{wch:12},{wch:50},{wch:26},{wch:15},{wch:18},{wch:15},{wch:48},{wch:50},{wch:40},{wch:70},{wch:26}];
+    XLSX.utils.book_append_sheet(wb,ws,'Seguimiento');XLSX.writeFile(wb,'Seguimiento_Totonicapan.xlsx');
+  }
+  function bindTaskSync(){
+    taskSync.ready=true;
+    document.getElementById('btnRefresh').addEventListener('click',function(e){if(taskSync.dirty){if(!confirm('Hay cambios de seguimiento sin guardar. ¿Recargar y descartarlos?')){e.preventDefault();e.stopImmediatePropagation();return;}taskSync.dirty=false;}},true);
+    document.addEventListener('input',function(e){if(e.target.closest('#segBody [data-f]')){taskSync.dirty=true;updateTaskSyncStatus();}});
+    document.addEventListener('change',function(e){if(e.target.closest('#segBody [data-f]')){taskSync.dirty=true;updateTaskSyncStatus();}});
+    document.addEventListener('click',function(e){if(e.target.closest('#segRefresh'))void refreshTaskSync(true);if(e.target.closest('#segExport'))exportTaskSync();});
+    document.addEventListener('visibilitychange',function(){if(!document.hidden)void refreshTaskSync();});
+    window.addEventListener('pageshow',function(){void refreshTaskSync();});
+    window.addEventListener('online',function(){void refreshTaskSync();});
+    window.addEventListener('offline',function(){taskSync.error='Sin conexión a internet.';updateTaskSyncStatus();});
+    window.addEventListener('beforeunload',function(e){if(taskSync.dirty||taskSync.writing){e.preventDefault();e.returnValue='';}});
+    setInterval(function(){if(document.getElementById('viewSeguim').classList.contains('active'))void refreshTaskSync();},60000);
+  }
+
 
   /* ---------- Modal de revisión (validar con evidencia) ---------- */
   var valPeriod=null;
@@ -3928,9 +3997,12 @@ el('Read').onclick=()=>location.reload();
   /* =====================================================================
      COMPARADOR LIBRE DE CORTES
      ===================================================================== */
+  function comparablePeriods(a,b){
+    return !!a && !!b && a.periodEnd<b.periodEnd && a.periodEnd.slice(0,4)===b.periodEnd.slice(0,4) && !!a.periodStart && a.periodStart===b.periodStart;
+  }
   function effects(dA,vA,dB,vB){
     var pa=vA?dA/vA:0, pb=vB?dB/vB:0;
-    if(!vA) return {pa:pa*100,pb:pb*100,dpp:pb*100,effDev:0,effBud:pb*100};
+    if(!(vA>0 && vB>0)) return {pa:pa*100,pb:pb*100,dpp:(pb-pa)*100,effDev:0,effBud:0,unavailable:true};
     return {pa:pa*100,pb:pb*100,dpp:(pb-pa)*100,effDev:(dB-dA)/vA*100,effBud:(pb-dB/vA)*100};
   }
   function compareSnaps(A,B){
@@ -3947,15 +4019,15 @@ el('Read').onclick=()=>location.reload();
     var cats={avance:[],reversion:[],ajuste:[],nuevas:[],desaparecidas:[],sinvar:[]};
     Object.keys(keys).forEach(function(k){
       var a=oA[k], b=oB[k], x=b||a, ao=a&&a.o, bo=b&&b.o;
-      var it={key:k,x:x,a:ao||null,b:bo||null,dv:(bo?bo.vigente:0)-(ao?ao.vigente:0),dd:(bo?bo.devengado:0)-(ao?ao.devengado:0)};
+      var it={key:k,x:x,a:ao||null,b:bo||null,dv:ao&&bo?bo.vigente-ao.vigente:null,dd:ao&&bo?bo.devengado-ao.devengado:null};
       if(ao&&bo) it.e=effects(ao.devengado,ao.vigente,bo.devengado,bo.vigente);
       if(!ao) cats.nuevas.push(it);
       else if(!bo) cats.desaparecidas.push(it);
       else {
-        if(it.dd>0.5) cats.avance.push(it);
-        if(it.dd<-0.5) cats.reversion.push(it);
-        if(Math.abs(it.dv)>0.5) cats.ajuste.push(it);
-        if(Math.abs(it.dd)<=0.5 && Math.abs(it.dv)<=0.5) cats.sinvar.push(it);
+        if(it.dd>0.009) cats.avance.push(it);
+        if(it.dd<-0.009) cats.reversion.push(it);
+        if(Math.abs(it.dv)>0.009) cats.ajuste.push(it);
+        if(Math.abs(it.dd)<=0.009 && Math.abs(it.dv)<=0.009) cats.sinvar.push(it);
       }
     });
     cats.avance.sort(function(a,b){return b.dd-a.dd;});
@@ -3972,10 +4044,11 @@ el('Read').onclick=()=>location.reload();
     if(!it.a) return 'Obra nueva en el reporte: vigente '+fmtCompact(it.b.vigente)+', devengado '+fmtCompact(it.b.devengado)+'.';
     if(!it.b) return 'La obra ya no aparece. Tenía vigente '+fmtCompact(it.a.vigente)+' y devengado '+fmtCompact(it.a.devengado)+'.';
     var e=it.e, bits=[];
-    if(Math.abs(it.dv)>0.5) bits.push('vigente '+fmtCompact(it.a.vigente)+' → '+fmtCompact(it.b.vigente)+' ('+sgn(it.dv)+')');
-    if(Math.abs(it.dd)>0.5) bits.push('devengado '+sgn(it.dd));
+    if(e.unavailable) return 'No se atribuye la variación porcentual porque el vigente es cero o negativo en alguno de los cortes.';
+    if(Math.abs(it.dv)>0.009) bits.push('vigente '+fmtCompact(it.a.vigente)+' → '+fmtCompact(it.b.vigente)+' ('+sgn(it.dv)+')');
+    if(Math.abs(it.dd)>0.009) bits.push('devengado '+sgn(it.dd));
     if(Math.abs(e.dpp)>0.049){
-      if(Math.abs(it.dd)<=0.5) bits.push('el % pasó de '+e.pa.toFixed(1)+'% a '+e.pb.toFixed(1)+'% ('+sgnPP(e.dpp)+') SIN nuevo devengado: solo por el cambio de presupuesto');
+      if(Math.abs(it.dd)<=0.009) bits.push('el % pasó de '+e.pa.toFixed(1)+'% a '+e.pb.toFixed(1)+'% ('+sgnPP(e.dpp)+') SIN nuevo devengado: solo por el cambio de presupuesto');
       else bits.push('% '+e.pa.toFixed(1)+' → '+e.pb.toFixed(1)+' ('+sgnPP(e.dpp)+': '+sgnPP(e.effDev)+' por devengado, '+sgnPP(e.effBud)+' por presupuesto)');
     }
     return bits.join(' · ')||'Sin variación.';
@@ -3986,22 +4059,26 @@ el('Read').onclick=()=>location.reload();
     var parts=[
       lk('avance','con nuevo devengado'), lk('sinvar','sin variación'), lk('ajuste','con ajuste de presupuesto'),
       lk('reversion','con reversión'), lk('nuevas','nuevas'), lk('desaparecidas','que dejaron de aparecer')];
-    return 'Entre el <b>'+fmtDate(A.periodEnd)+'</b> y el <b>'+fmtDate(B.periodEnd)+'</b> ('+c.days+' días) el devengado '+(Math.abs(dd)<0.5?'no cambió':(dd>0?'aumentó ':'disminuyó ')+'<b>'+fmtCompact(Math.abs(dd))+'</b>')+
+    return 'Entre el <b>'+fmtDate(A.periodEnd)+'</b> y el <b>'+fmtDate(B.periodEnd)+'</b> ('+c.days+' días) el devengado '+(Math.abs(dd)<0.009?'no cambió':(dd>0?'aumentó ':'disminuyó ')+'<b>'+fmtCompact(Math.abs(dd))+'</b>')+
       ' y la ejecución pasó de <b>'+E.pa.toFixed(1)+'%</b> a <b>'+E.pb.toFixed(1)+'%</b> ('+sgnPP(E.dpp)+': '+sgnPP(E.effDev)+' por nuevo devengado y '+sgnPP(E.effBud)+' por cambio de presupuesto). '+
       'De las obras: '+parts.join(' · ')+'.';
   }
 
   function renderComparar(){
     var box=document.getElementById('cmpBody'); if(!box) return;
+    V4.lastCmp=null;
     var snaps=state.snapshots;
     if(snaps.length<2){ box.innerHTML='<p class="note-sm">Se necesitan al menos 2 cortes para comparar. Carga otro corte en «Cargar información».</p>'; document.getElementById('cmpSelA').innerHTML=''; document.getElementById('cmpSelB').innerHTML=''; return; }
     var cur=currentSnapshot(), pv=prevSnapshot();
     if(!V4.cmpB || !snaps.some(function(x){return x.periodEnd===V4.cmpB;})) V4.cmpB=cur.periodEnd;
-    if(!V4.cmpA || !snaps.some(function(x){return x.periodEnd===V4.cmpA;}) || V4.cmpA===V4.cmpB) V4.cmpA=(pv&&pv.periodEnd!==V4.cmpB)?pv.periodEnd:snaps[0].periodEnd;
+    if(!V4.cmpA || !snaps.some(function(x){return x.periodEnd===V4.cmpA;})) V4.cmpA=(pv&&pv.periodEnd!==V4.cmpB)?pv.periodEnd:snaps[0].periodEnd;
     var opts=snaps.slice().reverse().map(function(x){ return '<option value="'+x.periodEnd+'">'+fmtDate(x.periodEnd)+'</option>'; }).join('');
     var sa=document.getElementById('cmpSelA'), sb=document.getElementById('cmpSelB'); sa.innerHTML=opts; sb.innerHTML=opts; sa.value=V4.cmpA; sb.value=V4.cmpB;
     var A=snaps.find(function(x){return x.periodEnd===V4.cmpA;}), B=snaps.find(function(x){return x.periodEnd===V4.cmpB;});
-    if(A.periodEnd>B.periodEnd){ var t=A; A=B; B=t; }
+    if(!comparablePeriods(A,B)){
+      box.innerHTML='<div class="setup-card"><h3>Estos cortes no se pueden comparar</h3><p>Selecciona dos fechas distintas en orden cronológico, del mismo ejercicio y con el mismo inicio del período acumulado.</p></div>';
+      return;
+    }
     var c=compareSnaps(A,B), E=c.E;
     var warn=(isReview(A)||isReview(B))?'<div class="chip-s warn" style="margin-bottom:12px">Alguno de los dos cortes está pendiente de revisión: las diferencias pueden deberse a datos incompletos.</div>':'';
     var kp=[['Vigente',fmtCompact(c.tA.vigente)+' → '+fmtCompact(c.tB.vigente),sgn(c.tB.vigente-c.tA.vigente)],
@@ -4011,7 +4088,9 @@ el('Read').onclick=()=>location.reload();
       '<div class="chg-kpi"><div class="k">% de ejecución</div><div class="v '+(E.dpp>0.049?'up':(E.dpp<-0.049?'down':''))+'">'+sgnPP(E.dpp)+'</div><span class="dl">'+E.pa.toFixed(1)+'% → '+E.pb.toFixed(1)+'%</span></div></div>';
     var eff='<div class="eff"><div class="eff-row"><span>Por nuevo devengado</span><b class="'+(E.effDev>0.049?'up':(E.effDev<-0.049?'down':''))+'">'+sgnPP(E.effDev)+'</b></div>'+
       '<div class="eff-row"><span>Por cambio de presupuesto (vigente)</span><b class="'+(E.effBud>0.049?'up':(E.effBud<-0.049?'down':''))+'">'+sgnPP(E.effBud)+'</b></div>'+
-      '<p class="note-sm" style="margin:6px 0 0">Si el vigente baja y el devengado no cambia, el porcentaje sube sin que haya habido más ejecución; este desglose lo separa.</p></div>';
+      '<p class="note-sm" style="margin:6px 0 0">Descomposición exacta: primero cambia el devengado manteniendo el vigente inicial; después cambia el vigente. Ambos efectos suman la variación total. Un aumento de porcentaje por reducción del vigente no implica nuevo devengado.</p></div>';
+    if(E.unavailable) eff='<div class="eff"><p>No se atribuye el cambio de porcentaje porque uno de los presupuestos es cero o negativo.</p></div>';
+    if(c.cats.nuevas.length||c.cats.desaparecidas.length) warn+='<div class="chip-s warn" style="margin-bottom:12px">Cambió la cobertura del reporte: el cambio neto incluye registros incorporados o ausentes. No equivale por sí solo a nuevo gasto.</div>';
     var ph=c.progs.map(function(p){ var e=p.e;
       return '<tr style="cursor:pointer" data-goto="'+encodeURIComponent(JSON.stringify({prog:p.code}))+'"><td class="name" data-l="Programa">'+esc(p.code+' — '+abbr(p.name,44))+(p.onlyA?' <span class="tag neutral">ya no aparece</span>':'')+(p.onlyB?' <span class="tag neutral">nuevo</span>':'')+'</td>'+
         '<td class="mono" data-l="Vigente">'+sgn(p.vB-p.vA)+'</td><td class="mono" data-l="Devengado">'+sgn(p.dB-p.dA)+'</td>'+
@@ -4023,7 +4102,7 @@ el('Read').onclick=()=>location.reload();
     var q=(V4.cmpQ||'').toLowerCase();
     var list=c.cats[V4.cmpCat].filter(function(it){ return !q || (it.x.o.nombre+' '+it.x.o.codigo+' '+it.x.ctx.proyecto+' '+it.x.ctx.programa).toLowerCase().indexOf(q)>=0; });
     var shown=list.slice(0,V4.cmpLimit);
-    var lh=shown.length?shown.map(function(it){ return '<div class="cmp-item" data-ficha="'+esc(it.key)+'" data-fsnap="'+(it.b?B.periodEnd:A.periodEnd)+'"><div class="ci-main"><b>'+esc(it.x.o.codigo+' · '+abbr(it.x.o.nombre,70))+'</b><small>'+esc(abbr(it.x.ctx.proyecto,70))+' · '+esc(it.x.pg.codigo)+'</small><div class="ci-note">'+esc(obraNote(it))+'</div></div><div class="ci-num '+(it.dd>0.5?'up':(it.dd<-0.5?'down':''))+'">'+(Math.abs(it.dd)>0.5?sgn(it.dd):(Math.abs(it.dv)>0.5?'vig. '+sgn(it.dv):'—'))+'</div></div>'; }).join('')+(list.length>shown.length?'<div class="more-row"><button class="btn secondary" type="button" id="cmpMore">Mostrar más ('+(list.length-shown.length)+')</button></div>':'')
+    var lh=shown.length?shown.map(function(it){ return '<div class="cmp-item" data-ficha="'+esc(it.key)+'" data-fsnap="'+(it.b?B.periodEnd:A.periodEnd)+'"><div class="ci-main"><b>'+esc(it.x.o.codigo+' · '+abbr(it.x.o.nombre,70))+'</b><small>'+esc(abbr(it.x.ctx.proyecto,70))+' · '+esc(it.x.pg.codigo)+'</small><div class="ci-note">'+esc(obraNote(it))+'</div></div><div class="ci-num '+(it.dd>0.009?'up':(it.dd<-0.009?'down':''))+'">'+(Math.abs(it.dd)>0.009?sgn(it.dd):(Math.abs(it.dv)>0.009?'vig. '+sgn(it.dv):'—'))+'</div></div>'; }).join('')+(list.length>shown.length?'<div class="more-row"><button class="btn secondary" type="button" id="cmpMore">Mostrar más ('+(list.length-shown.length)+')</button></div>':'')
       :'<p class="note-sm" style="padding:14px">Ninguna obra en esta categoría.</p>';
     box.innerHTML=warn+'<div class="cmp-sentence">'+cmpSentence(c,false)+'</div>'+kh+eff+
       '<div class="section-head" style="margin-top:22px"><span class="roman">I.</span><h2>Por programa</h2></div>'+
@@ -4041,9 +4120,9 @@ el('Read').onclick=()=>location.reload();
     V4.cmpLimit=100; switchView('comparar'); renderComparar();
   }
   function exportComparison(){
-    if(!V4.lastCmp){ alert('No hay una comparación para exportar.'); return; }
+    if(!V4.lastCmp || !comparablePeriods(V4.lastCmp.A,V4.lastCmp.B)){ alert('Selecciona dos cortes compatibles antes de exportar.'); return; }
     var c=V4.lastCmp, wb=XLSX.utils.book_new(), E=c.E;
-    var cr=[['Comparación de cortes'],['Corte A (desde)',c.A.periodEnd,statusLabel(c.A)],['Corte B (hasta)',c.B.periodEnd,statusLabel(c.B)],['Días entre cortes',c.days],[],
+    var cr=[['Comparación de cortes'],['Corte A (desde)',c.A.periodEnd,statusLabel(c.A)],['Corte B (hasta)',c.B.periodEnd,statusLabel(c.B)],['Días entre cortes',c.days],['Categoría exportada',catLabel(V4.cmpCat||'all')],['Búsqueda',V4.cmpQ||'Sin filtro'],[],
       ['Indicador','A','B','Cambio'],
       ['Vigente',c.tA.vigente,c.tB.vigente,c.tB.vigente-c.tA.vigente],['Devengado',c.tA.devengado,c.tB.devengado,c.tB.devengado-c.tA.devengado],['Pagado',c.tA.pagado,c.tB.pagado,c.tB.pagado-c.tA.pagado],
       ['% de ejecución (puntos)',E.pa,E.pb,E.dpp],['   por nuevo devengado (pts)','','',E.effDev],['   por cambio de presupuesto (pts)','','',E.effBud],[],
@@ -4053,7 +4132,7 @@ el('Read').onclick=()=>location.reload();
     c.progs.forEach(function(p){ hp.push([p.code,p.name,p.vA,p.vB,p.dA,p.dB,p.e.pa,p.e.pb,p.e.dpp,p.e.effDev,p.e.effBud]); });
     var w2=XLSX.utils.aoa_to_sheet(hp); w2['!cols']=[{wch:8},{wch:44},{wch:16},{wch:16},{wch:16},{wch:16},{wch:9},{wch:9},{wch:12},{wch:16},{wch:18}]; XLSX.utils.book_append_sheet(wb,w2,'Programas');
     var ho=[['Categoría','Programa','Proyecto','Código','Obra','Vigente A','Vigente B','Devengado A','Devengado B','Δ Vigente','Δ Devengado','Explicación']];
-    ['avance','sinvar','ajuste','reversion','nuevas','desaparecidas'].forEach(function(k){ c.cats[k].forEach(function(it){
+    [V4.cmpCat||'all'].forEach(function(k){ (c.cats[k]||[]).filter(function(it){return !(V4.cmpQ||'').trim() || (it.x.o.nombre+' '+it.x.o.codigo+' '+it.x.ctx.proyecto+' '+it.x.ctx.programa).toLowerCase().includes(V4.cmpQ.trim().toLowerCase());}).forEach(function(it){
       ho.push([catLabel(k),it.x.ctx.programa,it.x.ctx.proyecto,it.x.o.codigo,it.x.o.nombre,it.a?it.a.vigente:'',it.b?it.b.vigente:'',it.a?it.a.devengado:'',it.b?it.b.devengado:'',it.dv,it.dd,obraNote(it)]); }); });
     var w3=XLSX.utils.aoa_to_sheet(ho); w3['!cols']=[{wch:28},{wch:30},{wch:30},{wch:10},{wch:44},{wch:14},{wch:14},{wch:14},{wch:14},{wch:14},{wch:14},{wch:80}]; w3['!autofilter']={ref:w3['!ref']}; XLSX.utils.book_append_sheet(wb,w3,'Obras');
     XLSX.writeFile(wb,'comparacion_'+c.A.periodEnd+'_a_'+c.B.periodEnd+'.xlsx');
@@ -4090,7 +4169,7 @@ el('Read').onclick=()=>location.reload();
         y=doc.lastAutoTable.finalY+7;
       }
       var dd=c.tB.devengado-c.tA.devengado, n=c.cats;
-      var frase='Entre el '+fmtDate(A.periodEnd)+' y el '+fmtDate(B.periodEnd)+' el devengado '+(Math.abs(dd)<0.5?'no cambió':(dd>0?'aumentó ':'disminuyó ')+fmtQ(Math.abs(dd)))+
+      var frase='Entre el '+fmtDate(A.periodEnd)+' y el '+fmtDate(B.periodEnd)+' el devengado '+(Math.abs(dd)<0.009?'no cambió':(dd>0?'aumentó ':'disminuyó ')+fmtQ(Math.abs(dd)))+
         ' y la ejecución pasó de '+E.pa.toFixed(1)+'% a '+E.pb.toFixed(1)+'% ('+sgnPP(E.dpp)+': '+sgnPP(E.effDev)+' por nuevo devengado y '+sgnPP(E.effBud)+' por cambio de presupuesto). '+
         'De las obras: '+n.avance.length+' con nuevo devengado, '+n.sinvar.length+' sin variación, '+n.ajuste.length+' con ajuste de presupuesto, '+n.reversion.length+' con reversión, '+n.nuevas.length+' nuevas y '+n.desaparecidas.length+' que dejaron de aparecer.';
       head('Resumen');
@@ -4104,7 +4183,7 @@ el('Read').onclick=()=>location.reload();
         ['   por nuevo devengado','','',sgnPP(E.effDev)],
         ['   por cambio de presupuesto','','',sgnPP(E.effBud)]],{1:R,2:R,3:R});
 
-      var pc=c.progs.filter(function(p){ return p.onlyA||p.onlyB||Math.abs(p.dB-p.dA)>0.5||Math.abs(p.vB-p.vA)>0.5; });
+      var pc=c.progs.filter(function(p){ return p.onlyA||p.onlyB||Math.abs(p.dB-p.dA)>0.009||Math.abs(p.vB-p.vA)>0.009; });
       head('Programas con cambios',pc.length+' de '+c.progs.length+' programas tuvieron movimiento entre los dos cortes.');
       if(pc.length) tbl(['Programa','Var. vigente','Var. devengado','% ejecución','Cambio'],pc.map(function(p){
         return [p.code+' — '+abbr(p.name,48)+(p.onlyA?' (ya no aparece)':'')+(p.onlyB?' (nuevo)':''),sgn(p.vB-p.vA),sgn(p.dB-p.dA),p.e.pa.toFixed(1)+'% a '+p.e.pb.toFixed(1)+'%',sgnPP(p.e.dpp)]; }),{1:R,2:R,3:R,4:R});
@@ -4115,7 +4194,7 @@ el('Read').onclick=()=>location.reload();
         head(title+' ('+L.length+')',sub);
         tbl(['Obra / proyecto','Prog.','Vigente','Var. devengado','Detalle'],L.map(function(it){
           var o=it.x.o, v=it.b?it.b.vigente:it.a.vigente;
-          return [o.codigo+' · '+abbr(o.nombre,70)+'\n'+abbr(it.x.ctx.proyecto,70),it.x.pg.codigo,fmtQ(v),Math.abs(it.dd)>0.5?sgn(it.dd):(it.b?'—':''),pdfT(obraNote(it))]; }),
+          return [o.codigo+' · '+abbr(o.nombre,70)+'\n'+abbr(it.x.ctx.proyecto,70),it.x.pg.codigo,fmtQ(v),Math.abs(it.dd)>0.009?sgn(it.dd):(it.b?'—':''),pdfT(obraNote(it))]; }),
           {0:{cellWidth:62},1:{cellWidth:11,halign:'center'},2:{cellWidth:29,halign:'right'},3:{cellWidth:31,halign:'right'},4:{cellWidth:'auto'}});
       }
       obras('avance','Obras con nuevo devengado','Obras cuyo devengado aumentó respecto al corte anterior, de mayor a menor.');
@@ -4142,7 +4221,8 @@ el('Read').onclick=()=>location.reload();
   function printChangesFrom(src){
     var c;
     if(src==='cmp') c=V4.lastCmp;
-    else { var s=currentSnapshot(), p=prevSnapshot(); c=(s&&p)?compareSnaps(p,s):null; }
+    if(src==='cmp' && (!c || !comparablePeriods(c.A,c.B))){ alert('Selecciona dos cortes compatibles antes de generar el informe.'); return; }
+    if(src!=='cmp') { var s=currentSnapshot(), p=prevSnapshot(); c=(s&&p)?compareSnaps(p,s):null; }
     exportChangesPDF(c);
   }
 
@@ -4159,7 +4239,7 @@ el('Read').onclick=()=>location.reload();
            ['Cambio en vigente',sgn(t.vigente-tp.vigente),'',''],
            ['Cambio en % de ejecución',sgnPP(E.dpp),cls(E.dpp),sgnPP(E.effDev)+' devengado · '+sgnPP(E.effBud)+' presupuesto']];
     var kh='<div class="chg-kpis">'+k.map(function(x){return '<div class="chg-kpi"><div class="k">'+x[0]+'</div><div class="v '+x[2]+'">'+x[1]+'</div>'+(x[3]?'<span class="dl">'+x[3]+'</span>':'')+'</div>';}).join('')+'</div>';
-    var h1=c.cats.avance.slice(0,5), pr=c.progs.map(function(g){return {g:g,d:g.dB-g.dA};}).filter(function(x){return x.d>0.5;}).sort(function(a,b){return b.d-a.d;}).slice(0,5);
+    var h1=c.cats.avance.slice(0,5), pr=c.progs.map(function(g){return {g:g,d:g.dB-g.dA};}).filter(function(x){return x.d>0.009;}).sort(function(a,b){return b.d-a.d;}).slice(0,5);
     var ph=pr.length?pr.map(function(r){ return '<div class="mover" data-goto="'+encodeURIComponent(JSON.stringify({prog:r.g.code}))+'"><span class="n">'+esc(r.g.code+' · '+abbr(r.g.name,44))+'<small>'+r.g.e.pb.toFixed(1)+'% ejecutado</small></span><span class="a">+'+fmtCompact(r.d)+'</span></div>'; }).join(''):'<p class="note-sm">Ningún programa aumentó su devengado.</p>';
     var oh=h1.length?h1.map(function(it){ return '<div class="mover" data-ficha="'+esc(it.key)+'"><span class="n">'+esc(it.x.o.codigo+' · '+abbr(it.x.o.nombre,48))+'<small>'+esc(abbr(it.x.ctx.proyecto,50))+'</small></span><span class="a">+'+fmtCompact(it.dd)+'</span></div>'; }).join(''):'<p class="note-sm">Ninguna obra aumentó su devengado.</p>';
     var warn=(c.cats.reversion.length||c.cats.desaparecidas.length)?'<p class="note-sm" style="color:var(--warn)">Hay '+c.cats.reversion.length+' obra(s) con reversión y '+c.cats.desaparecidas.length+' que dejaron de aparecer: revísalas en el comparador y en Calidad de datos.</p>':'';
@@ -4197,7 +4277,7 @@ el('Read').onclick=()=>location.reload();
       add('info','gone0','Obras sin gasto que ya no aparecen','Obras que no tenían devengado en el corte anterior y ya no están en este.',gone.filter(function(i){return om[i.key].o.devengado<=0;}));
       var nw=[]; Object.keys(cm).forEach(function(k){ if(!om[k]) nw.push(qItem(cm[k],'Nueva: vigente '+fmtCompact(cm[k].o.vigente)+', devengado '+fmtCompact(cm[k].o.devengado))); });
       add('info','new','Obras nuevas en el reporte','Se incorporaron desde el corte anterior (verifica que correspondan a ampliaciones o proyectos nuevos).',nw);
-      var rv=[]; Object.keys(cm).forEach(function(k){ var q=om[k]; if(q && cm[k].o.devengado<q.o.devengado-0.5) rv.push(qItem(cm[k],'Devengado '+fmtCompact(q.o.devengado)+' → '+fmtCompact(cm[k].o.devengado)+' ('+sgn(cm[k].o.devengado-q.o.devengado)+')')); });
+      var rv=[]; Object.keys(cm).forEach(function(k){ var q=om[k]; if(q && cm[k].o.devengado<q.o.devengado-0.009) rv.push(qItem(cm[k],'Devengado '+fmtCompact(q.o.devengado)+' → '+fmtCompact(cm[k].o.devengado)+' ('+sgn(cm[k].o.devengado-q.o.devengado)+')')); });
       add('medio','rev','Reversiones: devengado menor que en el corte anterior','Puede ser un ajuste legítimo o un error; conviene documentarlo.',rv);
       var lessN=flatL.length<flat(prev).length*0.9;
       if(lessN) add('alto','less','El corte trae menos obras que el anterior','Tiene '+flatL.length+' obras frente a '+flat(prev).length+' del corte anterior (más de 10% menos): el archivo podría estar incompleto.',[{label:flatL.length+' obras ahora · '+flat(prev).length+' antes',detail:'Revisa si el reporte se descargó completo («Todos los programas»).'}]);
@@ -4215,13 +4295,13 @@ el('Read').onclick=()=>location.reload();
     // 6. Cifras
     var n1=[],n2=[],n3=[],n4=[],n5=[],n6=[],n7=[];
     flatL.forEach(function(x){ var o=x.o;
-      if(o.devengado>o.vigente*1.001+1) n1.push(qItem(x,'Devengado '+fmtQ(o.devengado)+' mayor que vigente '+fmtQ(o.vigente)));
-      if(o.pagado>o.devengado+1) n2.push(qItem(x,'Pagado '+fmtQ(o.pagado)+' mayor que devengado '+fmtQ(o.devengado)));
-      if(Math.abs(o.vigente-(o.asignado+o.modificado))>1) n3.push(qItem(x,'Vigente '+fmtQ(o.vigente)+' ≠ asignado '+fmtQ(o.asignado)+' + modificado '+fmtQ(o.modificado)));
-      if(o.saldoDisponible<-1) n4.push(qItem(x,'Saldo disponible negativo: '+fmtQ(o.saldoDisponible)));
-      if(o.compromiso>o.vigente*1.001+1) n5.push(qItem(x,'Comprometido '+fmtQ(o.compromiso)+' mayor que vigente '+fmtQ(o.vigente)));
+      if(o.devengado>o.vigente+0.02) n1.push(qItem(x,'Devengado '+fmtQ(o.devengado)+' mayor que vigente '+fmtQ(o.vigente)));
+      if(o.pagado>o.devengado+0.02) n2.push(qItem(x,'Pagado '+fmtQ(o.pagado)+' mayor que devengado '+fmtQ(o.devengado)));
+      if(Math.abs(o.vigente-(o.asignado+o.modificado))>0.02) n3.push(qItem(x,'Vigente '+fmtQ(o.vigente)+' ≠ asignado '+fmtQ(o.asignado)+' + modificado '+fmtQ(o.modificado)));
+      if(o.saldoDisponible<-0.02) n4.push(qItem(x,'Saldo disponible negativo: '+fmtQ(o.saldoDisponible)));
+      if(o.compromiso>o.vigente+0.02) n5.push(qItem(x,'Comprometido '+fmtQ(o.compromiso)+' mayor que vigente '+fmtQ(o.vigente)));
       if((o.renglones||[]).length){ var sv=o.renglones.reduce(function(a,r){return a+(r.vigente||0);},0), sd=o.renglones.reduce(function(a,r){return a+(r.devengado||0);},0);
-        if(Math.abs(sv-o.vigente)>1||Math.abs(sd-o.devengado)>1) n6.push(qItem(x,'Renglones suman vigente '+fmtQ(sv)+' / devengado '+fmtQ(sd)+'; la obra dice '+fmtQ(o.vigente)+' / '+fmtQ(o.devengado))); }
+        if(Math.abs(sv-o.vigente)>0.02||Math.abs(sd-o.devengado)>0.02) n6.push(qItem(x,'Renglones suman vigente '+fmtQ(sv)+' / devengado '+fmtQ(sd)+'; la obra dice '+fmtQ(o.vigente)+' / '+fmtQ(o.devengado))); }
       else if(o.vigente>0) n7.push(qItem(x,'La obra no trae renglones en este corte'));
     });
     add('alto','n1','Devengado mayor que el presupuesto vigente','Posible sobre-ejecución o error de captura.',n1);
@@ -4284,7 +4364,7 @@ el('Read').onclick=()=>location.reload();
   function renderSeguim(){
     var box=document.getElementById('segBody'); if(!box) return;
     if(V4.tasksOk===false){
-      box.innerHTML='<div class="setup-card"><h3>No se pudo leer el seguimiento</h3><p>La tabla de seguimiento está en Neon, pero no respondió. Toca «Recargar datos» para intentarlo de nuevo.</p></div>';
+      box.innerHTML='<div class="setup-card"><h3>No se pudo leer el seguimiento</h3><p>La tabla de seguimiento está en Neon, pero no respondió. Los datos no se han borrado.</p><button class="btn secondary" id="segRefresh" type="button">Actualizar seguimiento</button></div>';
       updatePills(); return; }
     var st=taskStats(), T=(V4.tasks||[]).slice();
     var f=V4.tf, q=(f.q||'').toLowerCase();
@@ -4313,9 +4393,10 @@ el('Read').onclick=()=>location.reload();
         '<label class="fld">Evidencia (enlace, número de oficio, nota)<input type="text" data-f="evidencia" value="'+esc(t.evidencia||'')+'"></label>'+
         '<div class="tk-comments">'+(cm.length?cm.map(function(c){return '<div class="tk-c"><b>'+esc(c.autor||'—')+'</b> <small>'+esc(new Date(c.fecha).toLocaleString('es-GT'))+'</small><div>'+esc(c.texto)+'</div></div>';}).join(''):'<p class="note-sm">Sin comentarios.</p>')+'</div>'+
         '<label class="fld">Nuevo comentario<textarea data-f="_comentario" rows="2" placeholder="Qué se hizo o qué respondió la dirección…"></textarea></label>'+
-        '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="btn danger-ghost" type="button" data-tdel="'+t.id+'">Eliminar</button><button class="btn" type="button" data-tsave="'+t.id+'">Guardar cambios</button></div></div></details>'; }).join('')
+        '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="btn danger-ghost" type="button" data-tdel="'+t.id+'">Archivar</button><button class="btn" type="button" data-tsave="'+t.id+'">Guardar cambios</button></div></div></details>'; }).join('')
       :'<p class="note-sm" style="padding:14px">No hay tareas con estos filtros. Crea una desde una alerta, un hallazgo de calidad, la ficha de una obra o con «Nueva tarea».</p>';
-    box.innerHTML=kh+fh+'<div style="display:flex;justify-content:flex-end;margin:0 0 10px"><button class="btn" type="button" id="tkNew">+ Nueva tarea</button></div>'+'<div class="tk-list">'+lh+'</div><datalist id="respList">'+Object.keys(resps).map(function(r){return '<option value="'+esc(r)+'">';}).join('')+'</datalist>';
+    box.innerHTML='<div class="seg-sync"><span id="segSyncStatus" role="status"></span><button class="btn secondary" id="segRefresh" type="button">Actualizar seguimiento</button><button class="btn secondary" id="segExport" type="button">Exportar seguimiento</button></div>'+kh+fh+'<div style="display:flex;justify-content:flex-end;margin:0 0 10px"><button class="btn" type="button" id="tkNew">+ Nueva tarea</button></div>'+'<div class="tk-list">'+lh+'</div><datalist id="respList">'+Object.keys(resps).map(function(r){return '<option value="'+esc(r)+'">';}).join('')+'</datalist>';
+    updateTaskSyncStatus();
     updatePills();
   }
   var taskDraft=null;
@@ -4337,14 +4418,20 @@ el('Read').onclick=()=>location.reload();
   async function createTask(){
     var msg=document.getElementById('tmMsg'), titulo=document.getElementById('tmTitulo').value.trim();
     if(titulo.length<4){ msg.className='status-msg err'; msg.textContent='Escribe un título (mínimo 4 caracteres).'; return; }
-    if(V4.tasksOk===false){ msg.className='status-msg err'; msg.textContent='Primero crea la tabla de seguimiento (SQL de configuración).'; return; }
+    if(V4.tasksOk===false){ msg.className='status-msg err'; msg.textContent='No se confirmó la conexión con Neon. Actualiza el seguimiento antes de crear otra tarea.'; return; }
     var cur=currentSnapshot();
     var rec={titulo:titulo,detalle:document.getElementById('tmDetalle').value.trim()||null,responsable:document.getElementById('tmResp').value.trim()||null,
       fecha_limite:document.getElementById('tmFecha').value||null,obra_key:taskDraft.obra_key||null,obra_label:taskDraft.obra_label||null,programa_code:taskDraft.programa_code||null,
       corte:cur?cur.periodEnd:null,origen:taskDraft.origen||'manual',creado_por:currentMemberName(),estado:'abierto',comentarios:[]};
-    try{ var r=await neonClient.from('budget_seguimiento').insert(rec); if(r.error) throw r.error;
-      closeMd('taskModal'); await loadTasks(); render(); flashSyncBanner('Tarea creada en la bandeja de seguimiento.');
-    }catch(e){ msg.className='status-msg err'; msg.textContent='No se pudo crear: '+e.message; }
+    var saveButton=document.getElementById('tmSave');
+    if(taskSync.writing) return;
+    taskSync.writing=true; saveButton.disabled=true; msg.textContent='Guardando en Neon…';
+    try{ var r=await neonClient.from('budget_seguimiento').insert(rec).select('id'); if(r.error) throw r.error;
+      closeMd('taskModal');
+      var verified=await loadTasks(true); renderSeguim(); renderAlerts();
+      flashSyncBanner(verified?'Tarea guardada y consultada de nuevo en Neon. Ya está disponible en tu iPhone y iPad.':'Neon aceptó la tarea. Falta volver a consultar el seguimiento para confirmar su visualización.');
+    }catch(e){ msg.className='status-msg err'; msg.textContent='No se confirmó el guardado: '+e.message+'. Actualiza el seguimiento antes de repetir para evitar duplicados.'; }
+    finally{taskSync.writing=false;saveButton.disabled=false;updateTaskSyncStatus();}
   }
   async function saveTaskCard(id){
     var card=document.querySelector('.tk-card[data-tid="'+id+'"]'), t=(V4.tasks||[]).find(function(x){return String(x.id)===String(id);}); if(!card||!t) return;
@@ -4355,12 +4442,32 @@ el('Read').onclick=()=>location.reload();
     if(upd.estado==='resuelto' && !upd.evidencia && !c && !(t.comentarios||[]).length){ alert('Para resolver una tarea deja una evidencia o un comentario que explique cómo se resolvió.'); return; }
     if(upd.estado!==t.estado) com.push({autor:currentMemberName()||'Sin nombre',fecha:new Date().toISOString(),texto:'Estado: '+ESTADO_T[t.estado]+' → '+ESTADO_T[upd.estado]});
     upd.comentarios=com;
-    try{ var r=await neonClient.from('budget_seguimiento').update(upd).eq('id',t.id); if(r.error) throw r.error; await loadTasks(); render(); flashSyncBanner('Tarea actualizada.'); }
-    catch(e){ alert('No se pudo guardar: '+e.message); }
+    if(taskSync.writing) return;
+    taskSync.writing=true; var button=card.querySelector('[data-tsave]');button.disabled=true;
+    // A conditional write prevents one device from overwriting another device's comments.
+    upd.actualizado_en=new Date(Math.max(Date.now(),new Date(t.actualizado_en).getTime()+1)).toISOString();
+    try{
+      var r=await neonClient.from('budget_seguimiento').update(upd).eq('id',t.id).eq('actualizado_en',t.actualizado_en).select('id');
+      if(r.error) throw r.error;
+      if(!Array.isArray(r.data)||!r.data.length) throw new Error('Esta tarea cambió en otro dispositivo o ya no existe. Conserva el comentario y actualiza el seguimiento antes de guardar de nuevo');
+      taskSync.dirty=false;
+      var verified=await loadTasks(true);renderSeguim();renderAlerts();
+      flashSyncBanner(verified?'Cambios guardados y verificados en Neon.':'Neon aceptó los cambios; falta actualizar la consulta.');
+    }catch(e){ alert('No se confirmó el cambio: '+e.message); }
+    finally{taskSync.writing=false;button.disabled=false;updateTaskSyncStatus();}
   }
   async function deleteTask(id){
-    if(!confirm('¿Eliminar esta tarea y sus comentarios? No se puede deshacer.')) return;
-    try{ var r=await neonClient.from('budget_seguimiento').delete().eq('id',id); if(r.error) throw r.error; await loadTasks(); render(); }catch(e){ alert('No se pudo eliminar: '+e.message); }
+    if(!confirm('¿Archivar esta tarea? Se conservarán sus comentarios y evidencia en Neon.')) return;
+    var t=(V4.tasks||[]).find(function(x){return String(x.id)===String(id);});if(!t||taskSync.writing)return;
+    taskSync.writing=true;
+    try{
+      var comments=(t.comentarios||[]).concat({autor:currentMemberName()||'Sin nombre',fecha:new Date().toISOString(),texto:'Tarea archivada. Se conservan los antecedentes.'});
+      var stamp=new Date(Math.max(Date.now(),new Date(t.actualizado_en).getTime()+1)).toISOString();
+      var r=await neonClient.from('budget_seguimiento').update({estado:'descartado',comentarios:comments,actualizado_en:stamp}).eq('id',id).eq('actualizado_en',t.actualizado_en).select('id');
+      if(r.error)throw r.error;
+      if(!r.data||!r.data.length)throw new Error('La tarea cambió en otro dispositivo. Actualiza antes de archivar.');
+      taskSync.dirty=false;await loadTasks(true);renderSeguim();renderAlerts();
+    }catch(e){alert('No se pudo archivar: '+e.message);}finally{taskSync.writing=false;updateTaskSyncStatus();}
   }
 
   /* ---------- Configuración (Carga) ---------- */
@@ -4669,6 +4776,7 @@ el('Read').onclick=()=>location.reload();
       document.body.classList.remove('nav-open');
       window.scrollTo(0,0);
       if(tab.dataset.view==='resumen') renderChart();
+      if(tab.dataset.view==='seguim') refreshTaskSync();
     });
   });
   (function(){
@@ -4984,6 +5092,7 @@ el('Read').onclick=()=>location.reload();
   }
 
   bindV4();
+  bindTaskSync();
   bindV5();
   initClearButtons();
   bindV3();
@@ -5873,6 +5982,7 @@ $('File').onchange=async()=>{
 <script src="reports-center.js?v=egresos-reanudar-1"></script>
 </body>
 </html>
+
 
 
 
