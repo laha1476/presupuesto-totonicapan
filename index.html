@@ -686,6 +686,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
     <button class="view-tab" data-view="seguim" data-title="Seguimiento"><span class="ic">☰</span>Seguimiento<span class="nav-pill" id="pillSeg" style="display:none"></span></button>
     <button class="view-tab" data-view="carga" data-title="Cargar información"><span class="ic">⇪</span>Cargar información</button>
     <button class="view-tab" data-view="reportes" data-title="Centro de reportes SICOIN"><span class="ic">▤</span>Reportes SICOIN</button>
+    <button class="bank-link" type="button" id="gaOpen" style="background:transparent;border:0;font-size:inherit"><span class="ic">▤</span>Órdenes y contratos</button>
     <a class="bank-link" href="./cheques-obras.html"><span class="ic">▧</span>Bancos y cheques</a>
     <button class="view-tab" data-view="cuentas" data-title="Cuentas escriturales y CODEDE"><span class="ic">▥</span>Cuentas y CODEDE</button>
   </nav>
@@ -5980,6 +5981,216 @@ $('File').onchange=async()=>{
 </script>
 <script src="accounts-neon.js?v=1.2.0"></script>
 <script src="reports-center.js?v=egresos-reanudar-1"></script>
+<style>
+#gestionAnual{padding:0;width:min(970px,97vw);height:92dvh;max-height:95dvh;border:0;border-radius:16px;color:#17283f;background:#f8f7f2;font:16px/1.45 system-ui;text-align:left}
+#gestionAnual::backdrop{background:#0b192cb0}
+#gestionAnual *{box-sizing:border-box}
+#gestionAnual :is(button,select,input){min-height:44px;border-radius:9px;border:1px solid #bac5d2;background:white;padding:8px;color:#163857;font:inherit;max-width:100%;min-width:0}
+#gestionAnual button{font-weight:650;cursor:pointer}
+#gestionAnual button:disabled{opacity:.55}
+#gestionAnual .gaTop{position:sticky;top:0;z-index:3;background:#16273e;color:white;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:6px}
+#gestionAnual .gaBody{padding:14px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+#gestionAnual .gaFlex{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#gestionAnual label{display:grid;gap:3px;font-size:14px;flex:1 1 135px}
+#gestionAnual button.gaBlue{background:#174f92;color:white;border:0}
+#gestionAnual .gaBox{background:white;border:1px solid #d6dadd;border-radius:12px;padding:12px;overflow-wrap:anywhere}
+#gestionAnual summary{cursor:pointer;padding:6px 0;font-weight:650}
+#gestionAnual small{color:#45576b;display:block}
+#gestionAnual #gaResult{display:grid;gap:8px}
+#gestionAnual #gaStats{background:#e5eef7;border-radius:8px;padding:10px}
+#gestionAnual [hidden]{display:none!important}
+</style>
+<dialog id="gestionAnual" aria-label="Órdenes de compra y contratos">
+<div class="gaTop"><strong>Órdenes de compra y contratos</strong><button id="gaClose" type="button">Cerrar</button></div>
+<div class="gaBody">
+<div class="gaFlex"><label>Consulta<select id="gaType"><option>Órdenes de compra</option><option>Contratos</option></select></label><label>Del 1 de enero al<input id="gaDate" type="date"></label></div>
+<div class="gaFlex"><button id="gaChecks" class="gaBlue">Consultar cheques del año</button><button id="gaImport">Cargar listado de SICOIN</button></div>
+<div id="gaUpload" class="gaBox" hidden>
+<strong id="gaTitle"></strong><small>Usá un listado de Totonicapán con una fila por expediente. Se lee en este dispositivo y se conserva mientras esta página siga abierta. No se modifica SICOIN ni el presupuesto.</small>
+<input id="gaFile" type="file" accept=".xlsx,.xls,.csv">
+<div id="gaConfig" hidden>
+<div class="gaFlex"><label>Hoja<select id="gaSheet"></select></label><label>Fila de títulos<input id="gaHead" type="number" min="1" step="1"></label></div>
+<div id="gaMap" class="gaFlex"></div>
+<button id="gaPreview">Revisar listado</button>
+<div id="gaReport"></div>
+<button id="gaApply" class="gaBlue" hidden>Confirmar listado de Totonicapán</button>
+</div></div>
+<div id="gaMsg" role="status"></div>
+<div class="gaFlex"><label>Origen<select id="gaSource"><option>Cheques por categoría</option><option>Expedientes del listado</option></select></label><label>Buscar<input type="search" id="gaFind" placeholder="Número, proveedor, NOG…"></label></div>
+<div id="gaStats"></div>
+<div class="gaFlex"><button id="gaExport">Exportar Excel</button><button id="gaPrev">Anterior</button><span id="gaPage"></span><button id="gaNext">Siguiente</button></div>
+<div id="gaResult"></div>
+</div></dialog>
+<script>
+(()=>{
+'use strict';
+const el=id=>document.getElementById('ga'+id),dialog=document.getElementById('gestionAnual');
+const norm=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+const iso=(y,m,d)=>{let s=[y,String(m).padStart(2,'0'),String(d).padStart(2,'0')].join('-');let v=new Date(s+'T00:00:00Z');return Number.isFinite(+v)&&v.toISOString().slice(0,10)===s?s:''};
+function date(v){
+ if(typeof v==='number'){let a=XLSX.SSF.parse_date_code(v,{date1904:!!book?.Workbook?.WBProps?.date1904});return a?iso(a.y,a.m,a.d):''}
+ const m=String(v??'').trim().match(/^(\d{1,4})[./-](\d{1,2})[./-](\d{1,4})(?:[ T]\d\d?:\d\d.*)?$/);
+ if(!m)return '';return m[1].length===4?iso(m[1],m[2],m[3]):iso(m[3],m[2],m[1]);
+}
+function cents(v){
+ if(typeof v==='number'&&Number.isFinite(v)&&Math.abs(v*100-Math.round(v*100))<0.0001&&Number.isSafeInteger(Math.round(v*100)))return Math.round(v*100);
+ const s=String(v??'').trim().replace(/^Q\s*/i,'');
+ if(!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(s))return null;
+ const n=Math.round(Number(s.replaceAll(',',''))*100);return Number.isSafeInteger(n)?n:null;
+}
+function chequeRows(list,kind,end){
+ const groups=kind?['CONTRATO','CONTRATOS']:['ORDEN DE COMPRA','ORDEN DE COMPRA ELECTRONICA','ORDENES DE COMPRA'];
+ const hits=[];
+ for(const r of list){
+  if(!groups.includes(norm(String(r.desc||'').split('·')[1]))||!date(r.fecha)||r.fecha<end.slice(0,4)+'-01-01'||r.fecha>end)continue;
+  hits.push({fecha:r.fecha,id:String(r.cheque||''),exp:r.exp||'',name:r.benef||'',detail:r.desc||'',nog:'',status:r.estado||'',cent:Number.isSafeInteger(r.cent)?r.cent:null,obra:r.obra||''});
+ }
+ return hits;
+}
+const money=n=>n==null?'Sin monto':'Q '+(n/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const day=s=>s.split('-').reverse().join('/');
+const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
+const kind=()=>el('Type').selectedIndex, source=()=>el('Source').selectedIndex;
+const title=()=>el('Type').value,end=()=>el('Date').value;
+const key=()=>end().slice(0,4)+'-'+kind();
+const msg=s=>el('Msg').textContent=s;
+const node=(tag,s)=>{const x=document.createElement(tag);x.textContent=s;return x};
+let book,grid,pending,page=0,view=[],fileEpoch=0;
+const checks=new Map(),records=new Map();
+function valid(){return !!date(end())&&end()<=today()&&end()>='2000-01-01'}
+function render(){
+ const data=source()?records.get(key()):checks.get(end().slice(0,4));
+ const q=norm(el('Find').value),first=end().slice(0,4)+'-01-01';
+ view=!valid()||!data?[]:(source()?data.rows.filter(r=>r.fecha>=first&&r.fecha<=end()):chequeRows(data.filas,kind(),end())).filter(r=>norm(Object.values(r).join(' ')).includes(q)).sort((a,b)=>b.fecha.localeCompare(a.fecha));
+ const pages=Math.max(1,Math.ceil(view.length/20));page=Math.max(0,Math.min(page,pages-1));
+ el('Page').textContent=(page+1)+' / '+pages;el('Prev').disabled=!page;el('Next').disabled=page+1>=pages;el('Export').disabled=!view.length;
+ const stats=el('Stats');stats.replaceChildren();
+ if(!valid())stats.textContent='Elegí una fecha válida hasta hoy.';
+ else if(!data)stats.textContent=source()?'Cargá el listado del ejercicio seleccionado.':'Consultá el archivo anual de cheques guardado en Neon.';
+ else {
+  stats.append(node('strong',view.length+' '+(source()?'expedientes':'registros de cheques')+' · '+day(first)+' – '+day(end())));
+  stats.append(node('small',source()?'Archivo: '+data.name+' · Por fecha del documento. El monto corresponde al listado, no al pago.':'Archivo hasta '+(data.hasta?day(data.hasta):'fecha desconocida')+'. La categoría del cheque no confirma su vínculo con un expediente. No incluye documentos sin cheque.'));
+  const groups=new Map();
+  for(const r of view){
+   const state=r.status||'Sin estado';
+   const item=groups.get(state)||{count:0,total:0,missing:false};item.count++;
+   if(r.cent==null)item.missing=true;else item.total+=r.cent;
+   groups.set(state,item);
+  }
+  for(const [state,item] of groups)stats.append(node('small',state+' · '+item.count+(source()&&!item.missing&&Number.isSafeInteger(item.total)?' · '+money(item.total):'')));
+  if(data.hasta&&data.hasta<end())stats.append(node('strong',' Faltan datos posteriores al '+day(data.hasta)+'.'));
+ }
+ const out=el('Result');out.replaceChildren();
+ for(const r of view.slice(page*20,page*20+20)){
+  const card=node('details','');card.className='gaBox';
+  card.append(node('summary',(source()?(kind()?'Contrato ':'Orden '):'Cheque ')+(r.id||'s/n')+' · '+money(r.cent)+' · '+day(r.fecha)));
+  card.append(node('strong',r.name||'Proveedor sin identificar'),node('small',[r.status,r.exp?'Exp. '+r.exp:'',r.nog?'NOG/NPG '+r.nog:''].filter(Boolean).join(' · ')),node('div',r.detail),node('small',r.obra||''));
+  out.append(card);
+ }
+}
+const fields=[
+ ['id','Número *',/^(?:(?:NO|NUMERO|NRO|NUM) )?(?:DE )?(?:ORDEN(?: DE COMPRA)?|CONTRATO|DOCUMENTO)(?: NO)?$|^(NO|NUMERO)$/],
+ ['fecha','Fecha del documento *',/^FECHA( DE)?( SUSCRIPCION| EMISION| ORDEN| CONTRATO| DOCUMENTO| REGISTRO| COMPRA)?$/],
+ ['name','Proveedor o contratista',/^(NOMBRE (DEL? )?)?(CONTRATISTA|PROVEEDOR|BENEFICIARIO)|^RAZON SOCIAL/],
+ ['cent','Monto *',/^(MONTO|VALOR|IMPORTE|TOTAL)( TOTAL| CONTRATADO| DE LA ORDEN| DEL CONTRATO| Q)?$/],
+ ['exp','Expediente',/EXPEDIENTE/],['nog','NOG o NPG',/NOG|NPG/],['status','Estado',/^ESTADO/],['detail','Descripción',/DESCRIPCION|OBJETO|CONCEPTO/],['obra','Proyecto',/^OBRA|PROYECTO|SMIP/]];
+function invalidate(){pending=null;el('Apply').hidden=true;el('Report').textContent=''}
+function mapHeaders(){
+ invalidate();const row=grid[Number(el('Head').value)-1]||[],box=el('Map');box.replaceChildren();
+ for(const [k,label,re] of fields){
+  const l=node('label',label),sel=node('select','');sel.id='gaCol'+k;sel.add(new Option('Sin asignar',''));
+  row.forEach((v,i)=>{if(String(v??'').trim())sel.add(new Option((i+1)+' · '+v,i))});
+  const idx=row.findIndex(x=>re.test(norm(x)));if(idx>=0)sel.value=String(idx);
+  sel.onchange=invalidate;l.append(sel);box.append(l);
+ }
+}
+function sheet(){
+ invalidate();el('Config').hidden=true;
+ try{
+  const ws=book.Sheets[book.SheetNames[el('Sheet').selectedIndex]],range=XLSX.utils.decode_range(ws['!ref']||'A1');
+  if(range.e.r>80000||range.e.c>300||(range.e.r+1)*(range.e.c+1)>1600000)throw Error('Hoja demasiado extensa. Elegí una tabla de expedientes.');
+  grid=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:true,range:0,blankrows:true});
+  if(!grid.length)throw Error('Hoja vacía.');
+  let best=-1,idx=0;grid.slice(0,70).forEach((r,i)=>{const score=fields.filter(f=>r.some(v=>f[2].test(norm(v)))).length;if(score>best){idx=i;best=score}});
+  el('Head').value=idx+1;mapHeaders();el('Config').hidden=false;msg('Revisá las columnas marcadas con * y la fecha del documento.');
+ }catch(e){msg(e.message)}
+}
+el('File').onchange=async()=>{
+ const f=el('File').files[0],epoch=++fileEpoch;invalidate();el('Config').hidden=true;el('Sheet').hidden=true;
+ if(!f)return;
+ try{
+  if(f.size>20e6||!/[.](xls|xlsx|csv)$/i.test(f.name))throw Error('Elegí un Excel o CSV de hasta 20 MB.');
+  const bytes=await f.arrayBuffer();if(epoch!==fileEpoch)return;
+  book=XLSX.read(bytes,{type:'array',cellHTML:false,cellFormula:false,raw:true});const pick=el('Sheet');pick.replaceChildren();
+  book.SheetNames.forEach((n,i)=>pick.add(new Option(n,i)));pick.hidden=false;sheet();
+ }catch(e){msg('No se pudo leer el archivo. '+e.message)}
+};
+el('Sheet').onchange=sheet;el('Head').oninput=mapHeaders;
+el('Preview').onclick=()=>{
+ invalidate();if(!valid())return msg('Revisá el corte.');
+ const cols=Object.fromEntries(fields.map(([k])=>[k,el('Col'+k).value]));
+ const used=Object.values(cols).filter(x=>x!=='');
+ if(['id','fecha','cent'].some(k=>cols[k]==='')||new Set(used).size!==used.length)return msg('Asigná número, fecha y monto en columnas distintas y sin repetir.');
+ const start=+el('Head').value;
+ if(!Number.isInteger(start)||start<1||start>=grid.length)return msg('Revisá la fila de títulos.');
+ const seen=new Map(),rows=[],bad=[];let outside=0,dups=0;
+ for(let i=start;i<grid.length;i++){
+  const a=grid[i];if(!a.some(x=>String(x).trim()))continue;
+  const r={};for(const [k] of fields)r[k]=String(a[cols[k]]??'').trim();
+  r.fecha=date(a[cols.fecha]);r.cent=cents(a[cols.cent]);
+  if(!r.id||!r.fecha||r.cent===null){bad.push(i+1);continue}
+  if(r.fecha>end()||r.fecha<end().slice(0,4)+'-01-01'){outside++;continue}
+  const id=JSON.stringify([r.id,r.exp]),sign=JSON.stringify(r);
+  if(seen.has(id)){if(seen.get(id)!==sign)return msg('Hay datos distintos para el mismo número y expediente en la fila '+(i+1)+'. Revisá el listado antes de cargarlo.');dups++;continue}
+  rows.push(r);seen.set(id,sign);
+ }
+ const box=el('Report');box.textContent=rows.length+' expedientes · '+outside+' fuera del período · '+dups+' duplicados · '+bad.length+' filas omitidas por datos incompletos o inválidos'+(bad.length?' (filas '+bad.slice(0,8).join(', ')+')':'')+'.';
+ if(!rows.length)return msg('Sin registros válidos para el período.');
+ rows.slice(0,3).forEach(r=>box.append(node('small',r.id+' · '+day(r.fecha)+' · '+r.name+' · '+money(r.cent))));
+ pending={rows,name:el('File').files[0].name,hasta:end()};
+ el('Apply').hidden=false;msg('Verificá que sea el listado de '+title()+' de la Municipalidad de Totonicapán. '+(records.has(key())?'Sustituirá la vista temporal de este año.':''));
+};
+function resetFile(){
+ ++fileEpoch;invalidate();grid=null;book=null;el('File').value='';el('Upload').hidden=el('Config').hidden=true;
+}
+function refresh(){page=0;render()}
+el('Apply').onclick=()=>{if(!pending)return;records.set(key(),pending);resetFile();el('Source').selectedIndex=1;el('Find').value='';msg('Listado cargado para esta página.');refresh()};
+el('Import').onclick=()=>{el('Upload').hidden=false;el('Title').textContent='Importar · '+title();msg('')};
+el('Checks').onclick=async()=>{
+ if(!valid())return msg('Revisá el corte.');
+ const year=end().slice(0,4);el('Checks').disabled=true;msg('Consultando cheques de '+year+'…');
+ try{
+  const reopen=!window.webkit?.messageHandlers?.municipalAccess && !sessionStorage.getItem('clave_cuentas_codede') && dialog.open;
+ if(reopen)dialog.close();
+ let data;
+ try{data=await window.readAnnualChecks(year)}finally{if(reopen&&!dialog.open)dialog.showModal()}
+  if(!Array.isArray(data.filas))throw Error();
+  checks.set(year,data);
+  if(year===end().slice(0,4)){el('Source').selectedIndex=0;el('Find').value='';msg('Consulta de Neon · sin cambios en el presupuesto.');refresh()}
+ }catch{msg('No se pudo actualizar la consulta anual. Se conserva la vista anterior.')}
+ finally{el('Checks').disabled=false}
+};
+el('Type').onchange=()=>{resetFile();el('Find').value='';msg('');refresh()};
+el('Date').onchange=()=>{invalidate();msg('');refresh()};
+el('Source').onchange=()=>{el('Find').value='';refresh()};
+el('Find').oninput=refresh;
+el('Prev').onclick=()=>{page--;render()};el('Next').onclick=()=>{page++;render()};
+el('Export').onclick=()=>{
+ if(!view.length)return;
+ try{
+  const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet([[title(),el('Source').value,'Desde',end().slice(0,4)+'-01-01','Hasta',end()],['Fecha',source()?'Número':'Cheque','Expediente','Proveedor / contratista','NOG / NPG','Estado','Monto Q','Descripción','Obra'],...view.map(r=>[r.fecha,r.id,String(r.exp),r.name,r.nog,r.status,r.cent==null?'':r.cent/100,r.detail,r.obra])]);
+  XLSX.utils.book_append_sheet(wb,ws,'Consulta');XLSX.writeFile(wb,(kind()?'Contratos':'Ordenes')+'-'+(source()?'listado':'cheques')+'-'+end()+'.xlsx');
+ }catch{msg('No se pudo generar el Excel.')}
+};
+el('Close').onclick=()=>dialog.close();
+el('Open').onclick=()=>{
+ document.body.classList.remove('nav-open');
+ el('Date').max=today();if(!el('Date').value)el('Date').value=today();
+ dialog.showModal();refresh();
+};
+})();
+</script>
+
 </body>
 </html>
 
