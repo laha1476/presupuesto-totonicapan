@@ -26,6 +26,7 @@ jobs:
           node test-report-actions.cjs
           npm install --ignore-scripts --no-save --no-audit --no-fund jsdom@26.1.0 fake-indexeddb@6.0.1 xlsx@0.18.5
           node test-report-center.cjs
+          node test-followup-analysis.cjs
       - name: Preparar solo la aplicación pública
         run: |
           mkdir _site
@@ -46,3 +47,4 @@ jobs:
     steps:
       - uses: actions/deploy-pages@v4
         id: deployment
+
