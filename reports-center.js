@@ -347,7 +347,7 @@ function mount(){
   $('Special').hidden=!['Egresos','CODEDE'].includes($('Type').value);$('Save').disabled=!report||!$('Confirm').checked||dirty;
   const manual = report?.source === 'manual-file' || (report?.type==='Egresos' && report.cloudSaved && !report.budgetSynced);
   $('ManualCloud').disabled = dirty || !manual || !report.confirmed || (report.cloudSaved === true && (report.type!=='Egresos'||report.budgetSynced));
-  $('ManualHint').textContent = manual
+  $('ManualHint').textContent = report?.budgetSynced?'Presupuesto actualizado y comprobado.':manual
    ? report.cloudSaved ? (report.type==='Egresos'&&!report.budgetSynced?'Reporte guardado. Confirmá sus datos para completar el presupuesto principal.':'Guardado y comprobado.') :
      report.name + (report.check.periods.length ? ' · Período leído del Excel: ' + report.check.periods[0].from + ' al ' + report.check.periods[0].to + '.' : '') +
      (report.confirmed ? ' Ya podés guardarlo.' : ' Marcá la casilla para habilitar el guardado.')
@@ -420,7 +420,7 @@ function mount(){
    if(saving.document.type==='Egresos'){
     $('Progress').textContent='Reporte guardado. Verificando los 11 importes y actualizando el presupuesto principal…';
     if(typeof window.syncEgresosBudget!=='function')throw Error('Abrí este reporte en la aplicación principal para completar el presupuesto.');
-    budget=await window.syncEgresosBudget(saving.document);
+    budget=await window.syncEgresosBudget(saving.document,saving.archiveId);
     if(!budget?.ok)throw Error('El presupuesto no confirmó la actualización.');
    }
    $('Progress').textContent='Reporte guardado en Neon · consulta '+saving.archiveId+'.'+(budget?' Presupuesto principal actualizado y comprobado al '+saving.document.date+'.'+(budget.duplicate?' El corte ya coincidía; no se duplicó.':''):' Ya podés consultar el reporte e imprimir su PDF.');
@@ -446,7 +446,13 @@ function mount(){
  };
 
  $('CloudRefresh').onclick=async()=>{try{const r=await window.reportsRequest('list');$('CloudHistory').innerHTML='<option value="">Seleccionar reporte guardado</option>'+r.reports.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.type+' · '+x.date)+'</option>').join('');message('Lista recuperada de Neon.');}catch(e){message(e.message,true)}};
- $('CloudLoad').onclick=async()=>{const id=$('CloudHistory').value;if(!id)return;disconnect();const task=++reading;try{const r=await window.reportsRequest('get',{id});if(task!==reading)return;if(!r.consultation)throw Error('No se encontró el reporte.');const next={...r.consultation.document,cloudSaved:true,cloudId:id,budgetSynced:false};next.check=inspect(next.sheets,next.type,{from:next.from,to:next.date});display(next);message('Consulta recuperada de Neon.');}catch(e){message(e.message,true)}};
+ $('CloudLoad').onclick=async()=>{const id=$('CloudHistory').value;if(!id)return;disconnect();const task=++reading;try{const r=await window.reportsRequest('get',{id});if(task!==reading)return;if(!r.consultation)throw Error('No se encontró el reporte.');const next={...r.consultation.document,cloudSaved:true,cloudId:id,budgetSynced:false};next.check=inspect(next.sheets,next.type,{from:next.from,to:next.date});display(next);message('Consulta recuperada de Neon.');
+   if(next.type==='Egresos'&&next.source==='sicoin-session'&&next.confirmed===true&&next.municipality==='12100801'&&
+      next.from===next.date.slice(0,4)+'-01-01'&&next.check.entity&&!next.check.warnings.length&&
+      window.isNewExpenseDate?.(next.date)&&!pendingCloud&&!cloudBusy&&typeof window.syncEgresosBudget==='function'){
+     pendingCloud={archiveId:id,document:{...next}};
+     await saveCloud();
+   }}catch(e){message(e.message,true)}};
  let connection=null,launch=0;
  function disconnect(){launch++;if(connection){clearInterval(connection.timer);clearTimeout(connection.timeout);window.removeEventListener('message',connection.listener);connection=null;}$('Update').disabled=false;}
  $('Update').onclick=async()=>{

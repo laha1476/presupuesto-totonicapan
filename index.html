@@ -32,13 +32,19 @@ var storageKey=purpose==='codede'?'clave_cuentas_codede':'clave_presupuesto';
 var c=sessionStorage.getItem(storageKey);if(c)return Promise.resolve(c);
 if(requestsByPurpose[purpose])return requestsByPurpose[purpose];
 requestsByPurpose[purpose]=new Promise(function(done){var d=document.createElement('div');d.style.cssText='position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center';
-d.innerHTML='<form style="background:#fff;color:#111;padding:20px;border-radius:14px;width:min(320px,86%);font:16px system-ui"><b>Clave para modificar el presupuesto</b><input type="password" autocomplete="current-password" style="display:block;width:100%;box-sizing:border-box;margin:14px 0;padding:11px;font-size:16px;border:1px solid #bbb;border-radius:8px"><div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" style="padding:9px 14px">Cancelar</button><button style="padding:9px 14px">Aceptar</button></div></form>';
+d.innerHTML='<form style="background:#fff;color:#111;padding:20px;border-radius:14px;width:min(320px,86%);font:16px system-ui"><b>Clave de edición del presupuesto (no la de SICOIN ni la de reportes)</b><input type="password" autocomplete="current-password" style="display:block;width:100%;box-sizing:border-box;margin:14px 0;padding:11px;font-size:16px;border:1px solid #bbb;border-radius:8px"><div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" style="padding:9px 14px">Cancelar</button><button style="padding:9px 14px">Aceptar</button></div></form>';
 function fin(v){d.remove();delete requestsByPurpose[purpose];if(v)sessionStorage.setItem(storageKey,v);done(v)}
 var f=d.firstChild,i=f.querySelector('input');if(purpose==='codede')f.querySelector('b').textContent='Clave de Cuentas y CODEDE';f.onsubmit=function(e){e.preventDefault();if(i.value)fin(i.value)};f.querySelector('button').onclick=function(){fin(null)};
 document.body.appendChild(d);i.focus()});return requestsByPurpose[purpose]}
 P.then=function(ok,ko){var q=this.q,h={'Content-Type':'application/json'};
-return (q.op==='select'?Promise.resolve(''):clave()).then(function(c){if(q.op!=='select'){if(!c)return{error:{message:'Se necesita la clave para hacer cambios.'}};q.clave=c}
-return fetch(API+'/q',{method:'POST',headers:h,body:JSON.stringify(q)}).then(function(r){return r.json().then(function(j){if(r.status===401)sessionStorage.removeItem('clave_presupuesto');return r.ok?j:{error:{message:j.error}}})}).catch(function(e){return{error:{message:e.message}}})}).then(ok,ko)};
+return (q.op==='select'?Promise.resolve(''):clave()).then(function(c){if(q.op!=='select'){if(!c)return{error:{cancelled:true,message:'Se necesita la clave para hacer cambios.'}};q.clave=c}
+return fetch(API+'/q',{method:'POST',headers:h,body:JSON.stringify(q),signal:AbortSignal.timeout(60000)}).then(async function(r){
+ if(r.status===401||r.status===403)sessionStorage.removeItem('clave_presupuesto');
+ const j=await r.json().catch(()=>null);
+ if(r.ok&&j&&!j.error)return j;
+ const err=j?.error;
+ return {error:{status:r.status,message:err?.message||err||'Respuesta inválida del servicio de presupuesto.'}};
+}).catch(function(e){return{error:{network:true,message:e.message}}})}).then(ok,ko)};
 window.accountsRequest=async function(action,consultation){
   var password=await clave('codede');
   if(!password)throw new Error('Operación cancelada.');
@@ -4933,26 +4939,113 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
 
   // Reports and the original dashboard share the same validated, insert-only path.
   const expenseSyncs=new Map();
-  window.syncEgresosBudget=function(report){
+  const pendingKey='toto.egresos.pendiente.v1';
+  function pendingExpense(){
+    try{return JSON.parse(localStorage.getItem(pendingKey))}catch{return null}
+  }
+  function eligibleExpense(doc){
+    return doc?.type==='Egresos' && doc.source==='sicoin-session' && doc.confirmed===true &&
+      doc.municipality==='12100801' && doc.from===doc.date?.slice(0,4)+'-01-01';
+  }
+  window.syncEgresosBudget=function(report,id){
     const key=report.date;
-    if(expenseSyncs.has(key))return expenseSyncs.get(key);
-    const task=syncExpenseReport(report).finally(()=>expenseSyncs.delete(key));
-    expenseSyncs.set(key,task);return task;
+    if(expenseSyncs.has(key)){
+      const running=expenseSyncs.get(key);
+      if(running.report===report||(id&&String(id)===String(running.id)))return running.task;
+      return Promise.reject(Error('Ya se está comprobando otro reporte de la misma fecha.'));
+    }
+    const track=id&&eligibleExpense(report);
+    if(track)try{localStorage.setItem(pendingKey,JSON.stringify({id:String(id),date:key}))}catch{}
+    const task=syncExpenseReport(report).then(result=>{
+      if(track&&pendingExpense()?.id===String(id))try{localStorage.removeItem(pendingKey)}catch{}
+      return result;
+    }).finally(()=>expenseSyncs.delete(key));
+    expenseSyncs.set(key,{task,report,id});return task;
   };
+  async function insertVerifiedExpense(expected,readCut,matches){
+    for(let attempt=0;attempt<2;attempt++){
+      const {error}=await neonClient.from(TABLE).insert(expected).select('id');
+      if(error?.cancelled)throw Error('Falta la clave de edición del presupuesto. El reporte sigue guardado.');
+      // Una respuesta perdida no significa que la transacción haya fallado.
+      const saved=await readCut();
+      if(matches(saved))return;
+      if(saved.length)throw Error('Hay datos diferentes o incompletos en ese corte. Se conservaron sin cambios.');
+      const status=error?.status;
+      if(status===401){
+        if(!attempt)continue;
+        throw Error('El presupuesto rechazó la clave de edición (401). Revisala antes de continuar.');
+      }
+      if(status===403)throw Error('El servicio denegó el permiso de edición del presupuesto (403).');
+      if(status===413)throw Error('El servicio rechazó el tamaño del corte (413). El archivo sigue en Neon.');
+      if(error?.network)throw Error('Se interrumpió la conexión y el corte aún no aparece en Neon. Reintentá al recuperar la conexión.');
+      throw Error('El corte aún no aparece en Neon. '+(status?'Respuesta del servicio de presupuesto (HTTP '+status+'). ':'')+'Reintentá sin generar otro Excel.');
+    }
+  }
+  function newestExpense(reports,last){
+    const candidates=reports.filter(x=>x.type==='Egresos'&&x.date>last).sort((a,b)=>b.date.localeCompare(a.date));
+    if(candidates.length>1&&candidates[0].date===candidates[1].date)throw Error('Hay varios reportes de la misma fecha. Elegí uno en Reportes SICOIN.');
+    return candidates[0];
+  }
+  let resumingExpense=false;
+  window.isNewExpenseDate=date=>date>((state.allSnaps||[]).concat(state.snapshots||[]).map(s=>s.periodEnd).sort().pop()||'');
+  function setupExpenseRecovery(){
+    if(location.hash.startsWith('#sicoin-import='))return;
+    const bar=document.getElementById('glBar'),btn=document.createElement('button'),msg=document.createElement('span');
+    btn.type='button';btn.textContent='Completar Egresos desde Neon';
+    msg.setAttribute('role','status');msg.hidden=true;bar.append(btn,msg);
+    async function recover(){
+      if(resumingExpense||expenseSyncs.size)return;
+      resumingExpense=true;btn.disabled=true;msg.hidden=false;msg.textContent='Buscando el corte pendiente…';
+      try{
+        const last=(state.allSnaps||[]).concat(state.snapshots||[]).map(s=>s.periodEnd).sort().pop()||'';
+        const pending=pendingExpense();
+        if(pending&&pending.date<last)try{localStorage.removeItem(pendingKey)}catch{}
+        const item=(pending?.date>=last?pending:null)||newestExpense((await window.reportsRequest('list')).reports,last);
+        if(!item){msg.textContent='No hay un reporte de Egresos más reciente que el presupuesto.';return}
+        const {consultation}=await window.reportsRequest('get',{id:String(item.id)});
+        const doc=consultation?.document;
+        if(String(consultation?.id)!==String(item.id)||!eligibleExpense(doc)||doc.date!==item.date||doc.date<last)
+          throw Error('Revisá el reporte en Reportes SICOIN. No se aplicó automáticamente.');
+        const check=window.TotoReports.inspect(doc.sheets,doc.type,{from:doc.from,to:doc.date});
+        if(!check.entity||check.warnings.length)throw Error('Falta validar el encabezado del reporte.');
+        msg.textContent='Verificando Egresos del '+fmtDate(doc.date)+'…';
+        await window.syncEgresosBudget(doc,item.id);
+        msg.textContent='Presupuesto comprobado al '+fmtDate(doc.date)+'.';
+      }catch(e){msg.textContent=e.message;btn.textContent='Reintentar con el reporte guardado'}
+      finally{btn.disabled=false;resumingExpense=false}
+    }
+    btn.onclick=recover;
+    if(pendingExpense()||sessionStorage.getItem('clave_cuentas_codede'))recover();
+  }
+  // Los importes se guardan como texto en el archivo del Centro de reportes.
+  // Solo convertir los campos de dinero. El código 011 y los demás identificadores conservan sus ceros.
+  function expenseRowValues(values){
+    const cells=values.map(value=>String(value??'').trim());
+    const nonempty=[];
+    cells.forEach((value,index)=>{if(value!=='')nonempty.push(index);});
+    const first=cells[nonempty[0]],second=cells[nonempty[1]];
+    const isTotal=/^TOTAL\s*:\s*$/i.test(first);
+    const isDetail=/^\d{3}$/.test(first)&&/^\d{2}-\d{4}-\d{4}$/.test(second);
+    if(!isTotal&&!isDetail)return cells;
+    for(const index of nonempty.slice(isTotal?1:3)){
+      const s=cells[index];
+      if(/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(s)){
+        const value=Number(s.replace(/,/g,''));
+        if(Number.isSafeInteger(Math.round(value*100)))cells[index]=value;
+      }
+    }
+    return cells;
+  }
   async function syncExpenseReport(report){
     if(report.type!=='Egresos')throw Error('Solo Egresos consolidado actualiza el presupuesto.');
     const from=report.from,to=report.date;
     const validDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
     if(!validDate(from)||!validDate(to)||!from.endsWith('-01-01')||from>to||from.slice(0,4)!==to.slice(0,4))throw Error('El presupuesto requiere un corte acumulado desde el 1 de enero. El reporte queda conservado.');
     if(!neonClient)throw Error('No hay conexión con el presupuesto.');
-    // Recover original row positions. Only decimal amounts become numbers; codes keep their zeros.
     const rows=[];
     for(const row of report.sheets[0].rows){
       if(!Number.isInteger(row.number)||row.number<1||row.number>20000)throw Error('Número de fila inválido.');
-      rows[row.number-1]=row.values.map(value=>{
-        const s=String(value??'').trim();
-        return /^-?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}$/.test(s)?Number(s.replace(/,/g,'')):s;
-      });
+      rows[row.number-1]=expenseRowValues(row.values);
     }
     for(let i=0;i<rows.length;i++)if(!rows[i])rows[i]=[];
     const response=await fetch('control-egresos.html',{credentials:'same-origin'});
@@ -4992,10 +5085,7 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
     let saved=await readCut();const duplicate=saved.length>0;
     if(duplicate&&!matches(saved))throw Error('Ya existe un corte para esa fecha con datos diferentes. Se conservó sin reemplazarlo.');
     if(!duplicate){
-      const write=await neonClient.from(TABLE).insert(expected).select('id');
-      if(write.error)throw Error('No se confirmó el guardado del presupuesto. Reintentá la comprobación; no vuelvas a generar el Excel.');
-      saved=await readCut();
-      if(!matches(saved))throw Error('Falta confirmar el corte completo en el presupuesto. No vuelvas a generar el Excel.');
+      await insertVerifiedExpense(expected,readCut,matches);
     }
     let metaOK=!!V4.metaOk;
     if(metaOK&&!duplicate)try{await upsertMeta(buildMeta(result,to,currentMemberName()));}catch{metaOK=false;}
@@ -5126,11 +5216,13 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
           if(saved.stored!==true||!saved.id)throw Error('No se confirmó el archivo del reporte.');archiveId=saved.id;
         }
         notice.textContent='Reporte guardado. Actualizando y comprobando el presupuesto principal…';
-        const result=await window.syncEgresosBudget(bridgeReport);
+        const result=await window.syncEgresosBudget(bridgeReport,archiveId);
         notice.textContent='Reporte guardado en Neon · consulta '+archiveId+'. Presupuesto principal actualizado y comprobado al '+fmtDate(bridgeReport.date)+'.'+(result.duplicate?' El corte ya coincidía; no se duplicó.':'');
         document.querySelector('.view-tab[data-view="resumen"]')?.click();
         return {ok:true,saved:true,duplicate:result.duplicate};
-      }catch(error){notice.textContent=(archiveId?'Reporte guardado. Presupuesto pendiente: ':'Guardado pendiente: ')+error.message;return {ok:false};}
+      }catch(error){notice.textContent=(archiveId?'Reporte guardado. Presupuesto pendiente: ':'Guardado pendiente: ')+error.message;
+        if(archiveId){const retry=document.createElement('button');retry.type='button';retry.textContent='Reintentar con el reporte guardado';retry.onclick=saveTransferredCut;notice.append(retry);}
+        return {ok:false};}
       finally{saveStarted=false;button.disabled=false;}
     }
     document.getElementById('btnSaveXlsx').addEventListener('click',async e=>{
@@ -5150,6 +5242,8 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
     if(state.snapshots.length) state.selectedPeriod = state.snapshots[state.snapshots.length-1].periodEnd;
     render();
     subscribeRealtime();
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setupExpenseRecovery,{once:true});
+    else setupExpenseRecovery();
 
     document.getElementById('btnRefresh').addEventListener('click', async function(){
       var btn = this;
@@ -5394,7 +5488,7 @@ $('File').onchange=async()=>{
 })();
 </script>
 <script src="accounts-neon.js?v=1.2.0"></script>
-<script src="reports-center.js?v=reportes-20261224"></script>
+<script src="reports-center.js?v=egresos-reanudar-1"></script>
 </body>
 </html>
 
