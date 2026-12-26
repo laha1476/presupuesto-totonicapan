@@ -378,7 +378,7 @@ async function municipalPost(service,payload){
  return new Response(response.body,{status:response.status});
 }
 if(municipalBridge){
- document.getElementById('key').parentElement.hidden=true;
+ const field=document.getElementById('key');field.disabled=true;field.parentElement.hidden=true;field.parentElement.style.setProperty('display','none','important');
  document.getElementById('cut').textContent='Abrí el consolidado anual. La app usará tu clave de reportes.';
 }
 const sessionName='clave_cuentas_codede';
