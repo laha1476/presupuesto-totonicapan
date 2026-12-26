@@ -5479,6 +5479,7 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
     return candidates[0];
   }
   let resumingExpense=false;
+  window.projectCut=to=>(state.allSnaps?.length?state.allSnaps:state.snapshots||[]).filter(s=>s.periodEnd.slice(0,4)===to.slice(0,4)&&s.periodEnd<=to).sort((a,b)=>b.periodEnd.localeCompare(a.periodEnd))[0];
   window.isNewExpenseDate=date=>date>((state.allSnaps||[]).concat(state.snapshots||[]).map(s=>s.periodEnd).sort().pop()||'');
   function setupExpenseRecovery(){
     if(location.hash.startsWith('#sicoin-import='))return;
@@ -6008,6 +6009,7 @@ $('File').onchange=async()=>{
 <dialog id="gestionAnual" aria-label="Órdenes de compra y contratos">
 <div class="gaTop"><strong>Órdenes de compra y contratos</strong><button id="gaClose" type="button">Cerrar</button></div>
 <div class="gaBody">
+<button id="gaProjects" class="gaBlue">Ver saldos de todos los proyectos</button>
 <div class="gaFlex"><label>Consulta<select id="gaType"><option>Órdenes de compra</option><option selected>Contratos</option></select></label><label>Del 1 de enero al<input id="gaDate" type="date"></label></div>
 <small id="gaHint">Solo consulta · Fichas por contrato y movimientos del año. No se modifica SICOIN GL.</small><div class="gaFlex"><button id="gaChecks" class="gaBlue">Consultar cheques del año</button><button id="gaImport">Abrir Excel o CSV de SICOIN</button></div>
 <div id="gaUpload" class="gaBox" hidden>
@@ -6021,7 +6023,7 @@ $('File').onchange=async()=>{
 <button id="gaApply" class="gaBlue" hidden>Ver listado de Totonicapán</button>
 </div></div>
 <div id="gaMsg" role="status"></div>
-<div class="gaFlex"><label>Origen<select id="gaSource"><option>Cheques por categoría</option><option>Expedientes del listado</option><option selected id="gaCards">Fichas de contratos</option></select></label><label>Buscar<input type="search" id="gaFind" placeholder="Número, proveedor, NOG…"></label></div>
+<div class="gaFlex"><label>Origen<select id="gaSource"><option>Cheques por categoría</option><option>Expedientes del listado</option><option selected id="gaCards">Fichas de contratos</option><option>Saldos por proyecto · ambas categorías</option></select></label><label>Buscar<input type="search" id="gaFind" placeholder="Número, proveedor, NOG…"></label></div>
 <div id="gaStats"></div>
 <div class="gaFlex"><button id="gaExport">Exportar Excel</button><button id="gaPrev">Anterior</button><span id="gaPage"></span><button id="gaNext">Siguiente</button></div>
 <div id="gaResult"></div>
@@ -6157,7 +6159,92 @@ function paginate(){
  const pages=Math.max(1,Math.ceil(view.length/20));page=Math.max(0,Math.min(page,pages-1));
  el('Page').textContent=(page+1)+' / '+pages;el('Prev').disabled=!page;el('Next').disabled=page+1>=pages;el('Export').disabled=!view.length;
  }
+const measures=[['saldo_disponible','Disponible'],['saldo_por_devengar','Por devengar'],['saldo_por_pagar','Por pagar'],['vigente','Vigente'],['devengado','Devengado'],['pagado','Pagado']];
+const asQ=n=>n==null?'Sin dato':money(n);
+function consolidate(rows,bank,limit){
+ const groups=new Map(),byCode=new Map(),byName=new Map(),pending=[];
+ const reg=(map,key,item)=>{if(!key)return;if(!map.has(key))map.set(key,new Set());map.get(key).add(item)};
+ for(const row of rows){
+  const parts=['programa','subprograma','proyecto','actividad','obra'].map(k=>String(row[k+'_code']??''));
+  const key=parts.join('.'),pid=parts.slice(0,3).join('.');
+  if(!groups.has(pid))groups.set(pid,{pid,title:row.proyecto_name||'Sin proyecto',program:row.programa_name,items:[],values:measures.map(()=>0)});
+  const g=groups.get(pid),values=measures.map(([k])=>cents(row[k]));
+  const item={key,name:row.obra_name||row.actividad_name||row.proyecto_name,activity:row.actividad_name,values,links:[]};
+  g.items.push(item);reg(byCode,key,item);reg(byName,norm(item.name),item);
+  values.forEach((n,i)=>{const a=g.values[i];g.values[i]=a==null||n==null||!Number.isSafeInteger(a+n)?null:a+n});
+ }
+ for(const kind of [0,1]){
+  for(const r of chequeRows(bank?.filas||[],kind,limit)){
+   r.category=kind?'Contrato':'Orden';
+   const assigned=String(r.obra||'').split(' · ')[0];
+   const exact=byCode.get(assigned);
+   if(exact?.size===1){[...exact][0].links.push(r);continue}
+   if(!assigned){
+    const text=' '+norm(r.detail)+' ';
+    const matches=[...byName].filter(([n,set])=>n.length>=25&&set.size===1&&text.includes(' '+n+' '));
+    if(matches.length===1){r.possible=true;[...matches[0][1]][0].links.push(r);continue}
+   }
+   pending.push(r);
+  }
+ }
+ return {groups:[...groups.values()].sort((a,b)=>a.pid.localeCompare(b.pid)),pending};
+}
+function metrics(values){
+ const box=node('div','');box.className='gaMetrics';
+ measures.forEach(([,label],i)=>{const c=node('div','');c.append(node('small',label),node('strong',asQ(values[i])));box.append(c)});
+ return box;
+}
+function movement(r){
+ const x=node('details','');x.className='gaLine';
+ x.append(node('summary',r.category+' · Cheque '+(r.id||'—')+' · '+day(r.fecha)+' · '+asQ(r.cent)),node('strong',r.status+' · '+(r.possible?'Posible coincidencia':r.unlinked?'Sin vínculo único':'Código asignado')),node('small','Exp. '+(r.exp||'—')+' · '+r.name),node('div',r.detail));return x;
+}
+let report;
+function projects(){
+ const bank=checks.get(end().slice(0,4)),snap=valid()?window.projectCut?.(end()):null;
+ const s=el('Stats'),out=el('Result');s.replaceChildren();out.replaceChildren();view=[];report=null;
+ if(!snap){s.textContent='Sin corte de egresos disponible para esa fecha. Revisá el ejercicio o esperá a que termine la carga.';paginate();return}
+ const {groups,pending}=consolidate(snap.rows,bank,end());
+ const q=norm(el('Find').value);
+ const has=r=>norm([r.id,r.exp,r.name,r.detail,r.category].join(' ')).includes(q);
+ view=groups.filter(g=>!q||norm([g.pid,g.title,g.program].join(' ')).includes(q)||g.items.some(x=>norm([x.name,x.key,x.activity].join(' ')).includes(q)||x.links.some(has)));
+ const rest=pending.filter(has);
+ report={cut:snap.periodEnd,rest};
+ const total=view.reduce((v,g)=>v==null||g.values[0]==null?null:v+g.values[0],0);
+ s.append(node('strong','Disponible · '+asQ(total)),node('div',view.length+' grupos presupuestarios · '+view.reduce((a,g)=>a+g.items.length,0)+' obras y actividades'),node('small','Egresos al '+day(snap.periodEnd)+' · '+(bank?.hasta?'Archivo de cheques hasta '+day(bank.hasta):bank?'Archivo de cheques sin fecha final':'Cheques sin consultar')),node('small','Saldos presupuestarios por proyecto completo. Los cheques de órdenes y contratos se muestran como referencia y no se restan del disponible.'));
+ if(snap.periodEnd<end()||!bank?.hasta||bank.hasta<end())s.append(node('strong','Cobertura parcial para el '+day(end())+'.'));
+ if(rest.length){
+  const other=node('details','');other.append(node('summary',rest.length+' cheques sin vínculo único'));
+  other.ontoggle=()=>{if(other.open&&other.children.length===1)for(const r of rest)other.append(movement({...r,unlinked:true}))};s.append(other);
+ }
+ paginate();el('Export').disabled=!view.length&&!rest.length;
+ for(const g of view.slice(page*20,page*20+20)){
+  const entry=node('details','');entry.className='gaBox';
+  entry.append(node('summary',g.pid+' · '+g.title+' · Disponible '+asQ(g.values[0])),node('small',g.program+' · '+g.items.length+' obras y actividades'),metrics(g.values));
+  entry.ontoggle=()=>{if(!entry.open||entry.children.length>3)return;
+   for(const x of g.items){
+    const d=node('details','');d.className='gaLine';
+    d.append(node('summary',x.name+' · '+asQ(x.values[0])+' · '+x.links.length+' cheques'),node('small',x.key+' · '+(x.activity||'')),metrics(x.values));
+    for(const r of x.links)d.append(movement(r));entry.append(d);
+   }
+  };out.append(entry);
+ }
+}
+function exportProjects(){
+ const wb=XLSX.utils.book_new(),arr=[],mov=[];
+ const amounts=x=>x.values.map(n=>n==null?'':n/100);
+ const add=(name,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),name);
+ const link=(key,r)=>mov.push([key,r.category,r.id,r.fecha,r.exp,r.status,r.cent==null?'':r.cent/100,r.name,r.detail,!key?'Sin vínculo único':r.possible?'Posible':'Código asignado']);
+ const cols=measures.map(x=>x[1]+' Q');
+ add('Proyectos',[['Corte','Código','Proyecto',...cols],...view.map(g=>[report.cut,g.pid,g.title,...amounts(g)])]);
+ for(const g of view)for(const x of g.items){arr.push([report.cut,x.key,x.name,x.activity,...amounts(x)]);for(const r of x.links)link(x.key,r)}
+ for(const r of report.rest)link('',r);
+ add('Obras',[['Corte','Código','Obra','Actividad',...cols],...arr]);
+ add('Referencias',[['Código','Tipo','Cheque','Fecha','Expediente','Estado','Monto Q','Beneficiario','Descripción','Vínculo'],...mov]);
+ XLSX.writeFile(wb,'Saldos-proyectos-'+report.cut+'.xlsx');
+}
+
 function render(){
+ if(source()===3)return projects();
  if(kind()&&source()===2)return fichas();
  const data=source()?records.get(key()):checks.get(end().slice(0,4));
  const q=norm(el('Find').value),first=end().slice(0,4)+'-01-01';
@@ -6261,9 +6348,11 @@ function resetFile(){
 function refresh(){page=0;render()}
 el('Apply').onclick=()=>{if(!pending)return;records.set(key(),pending);resetFile();el('Source').selectedIndex=kind()?2:1;el('Find').value='';msg('Listado cargado para esta página.');refresh()};
 el('Import').onclick=()=>{el('Upload').hidden=false;el('Title').textContent='Consultar archivo · '+title();msg('')};
-el('Checks').onclick=async()=>{
+el('Projects').onclick=()=>{if(!valid())return msg('Revisá el corte.');el('Source').selectedIndex=3;el('Find').value='';refresh();return queryBank(true)};
+el('Checks').onclick=()=>queryBank(false);
+async function queryBank(all){
  if(!valid())return msg('Revisá el corte.');
- const year=end().slice(0,4);el('Checks').disabled=true;msg('Consultando cheques de '+year+'…');
+ const year=end().slice(0,4);el('Projects').disabled=el('Checks').disabled=true;msg('Consultando cheques de '+year+'…');
  try{
   const reopen=!window.webkit?.messageHandlers?.municipalAccess && !sessionStorage.getItem('clave_cuentas_codede') && dialog.open;
  if(reopen)dialog.close();
@@ -6271,9 +6360,9 @@ el('Checks').onclick=async()=>{
  try{data=await window.readAnnualChecks(year)}finally{if(reopen&&!dialog.open)dialog.showModal()}
   if(!Array.isArray(data.filas))throw Error();
   checks.set(year,data);
-  if(year===end().slice(0,4)){el('Source').selectedIndex=kind()?2:0;el('Find').value='';msg('Consulta de Neon · sin cambios en el presupuesto.');refresh()}
+  if(year===end().slice(0,4)){if(!all){el('Source').selectedIndex=kind()?2:0;el('Find').value='';}msg('Consulta de Neon · sin cambios en el presupuesto.');refresh()}
  }catch{msg('No se pudo actualizar la consulta anual. Se conserva la vista anterior.')}
- finally{el('Checks').disabled=false}
+ finally{el('Projects').disabled=el('Checks').disabled=false}
 };
 el('Type').onchange=()=>{resetFile();el('Cards').hidden=el('Cards').disabled=!kind();el('Hint').hidden=!kind();el('Source').selectedIndex=kind()?2:0;el('Find').value='';msg('');refresh()};
 el('Date').onchange=()=>{invalidate();msg('');refresh()};
@@ -6281,8 +6370,9 @@ el('Source').onchange=()=>{el('Find').value='';refresh()};
 el('Find').oninput=refresh;
 el('Prev').onclick=()=>{page--;render()};el('Next').onclick=()=>{page++;render()};
 el('Export').onclick=()=>{
- if(!view.length)return;
+ if(!view.length&&source()!==3)return;
  try{
+  if(source()===3&&report)return exportProjects();
   if(kind()&&source()===2)return exportCards();
   const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet([[title(),el('Source').value,'Desde',end().slice(0,4)+'-01-01','Hasta',end()],['Fecha',source()?'Número':'Cheque','Expediente','Proveedor / contratista','NOG / NPG','Estado','Monto Q','Descripción','Obra'],...view.map(r=>[r.fecha,r.id,String(r.exp),r.name,r.nog,r.status,r.cent==null?'':r.cent/100,r.detail,r.obra])]);
   XLSX.utils.book_append_sheet(wb,ws,'Consulta');XLSX.writeFile(wb,(kind()?'Contratos':'Ordenes')+'-'+(source()?'listado':'cheques')+'-'+end()+'.xlsx');
