@@ -685,6 +685,36 @@ input[type="search"],#searchBox{padding-right:42px !important;}
   <div class="top-actions"><button class="tb-btn" id="btnXlsxExport" type="button" title="Descargar Excel del corte mostrado">⬇ Excel</button><button class="tb-btn" id="btnPdfExec" type="button" title="Descargar PDF ejecutivo del corte mostrado">⬇ PDF</button></div>
 </div></div>
 
+<style>
+@media screen{
+ html{scroll-padding-top:var(--alto-barra,82px)}
+ .main>.topbar{position:fixed;inset:0 0 auto 264px;background:var(--paper);box-shadow:0 2px 5px #16233a14}
+ body.meeting .main>.topbar{left:0}
+ .bar-space{height:var(--alto-barra,82px)}
+}
+@media screen and (max-width:960px){.main>.topbar{left:0}}
+@media screen and (max-width:430px){
+ .topbar .topbar-in{gap:8px;padding:10px}
+ .topbar-title p{white-space:normal}
+ .topbar-title h2{font-size:16px;overflow-wrap:anywhere}
+ .top-actions{gap:4px}
+ .top-actions .tb-btn{padding:9px 6px}
+}
+</style>
+<div class="bar-space" aria-hidden="true"></div>
+<script>
+(function(){
+ const bar=document.querySelector('.main>.topbar');
+ function measure(){
+   const height=Math.ceil(bar.getBoundingClientRect().height);
+   if(height)document.documentElement.style.setProperty('--alto-barra',height+'px');
+ }
+ measure();
+ if(window.ResizeObserver)new ResizeObserver(measure).observe(bar);
+ window.addEventListener('resize',measure);
+ window.addEventListener('pageshow',measure);
+})();
+</script>
 <div class="wrap">
 
   <div id="configBanner" class="banner" style="border-color:var(--bad);background:var(--bad-bg);color:#6E241A;"></div>
