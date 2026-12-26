@@ -26,6 +26,12 @@ P.delete=function(){this.q.op='delete';return this};
 ['eq','gt','lte','in'].forEach(function(k){P[k]=function(c,v){this.q.f.push([k,c,v]);return this}});
 P.order=function(c,o){this.q.order.push([c,!o||o.ascending!==false]);return this};
 P.range=function(a,b){this.q.range=[a,b];return this};
+const municipalBridge=window.webkit?.messageHandlers?.municipalAccess;
+async function municipalPost(service,payload){
+ const response=await municipalBridge.postMessage({service,payload:JSON.stringify(payload)});
+ return new Response(response.body,{status:response.status});
+}
+if(municipalBridge){try{sessionStorage.removeItem('clave_presupuesto');sessionStorage.removeItem('clave_cuentas_codede')}catch{}}
 var requestsByPurpose={};
 function clave(purpose='presupuesto'){
 var storageKey=purpose==='codede'?'clave_cuentas_codede':'clave_presupuesto';
@@ -37,8 +43,9 @@ function fin(v){d.remove();delete requestsByPurpose[purpose];if(v)sessionStorage
 var f=d.firstChild,i=f.querySelector('input');if(purpose==='codede')f.querySelector('b').textContent='Clave de Cuentas y CODEDE';f.onsubmit=function(e){e.preventDefault();if(i.value)fin(i.value)};f.querySelector('button').onclick=function(){fin(null)};
 document.body.appendChild(d);i.focus()});return requestsByPurpose[purpose]}
 P.then=function(ok,ko){var q=this.q,h={'Content-Type':'application/json'};
-return (q.op==='select'?Promise.resolve(''):clave()).then(function(c){if(q.op!=='select'){if(!c)return{error:{cancelled:true,message:'Se necesita la clave para hacer cambios.'}};q.clave=c}
-return fetch(API+'/q',{method:'POST',headers:h,body:JSON.stringify(q),signal:AbortSignal.timeout(60000)}).then(async function(r){
+const useDevice=municipalBridge&&q.op!=='select';
+return (useDevice||q.op==='select'?Promise.resolve(''):clave()).then(function(c){if(!useDevice&&q.op!=='select'){if(!c)return{error:{cancelled:true,message:'Se necesita la clave para hacer cambios.'}};q.clave=c}
+return (useDevice?municipalPost('q',q):fetch(API+'/q',{method:'POST',headers:h,body:JSON.stringify(q),signal:AbortSignal.timeout(60000)})).then(async function(r){
  if(r.status===401||r.status===403)sessionStorage.removeItem('clave_presupuesto');
  const j=await r.json().catch(()=>null);
  if(r.ok&&j&&!j.error)return j;
@@ -48,19 +55,19 @@ return fetch(API+'/q',{method:'POST',headers:h,body:JSON.stringify(q),signal:Abo
 window.readAnnualChecks=year=>checksApi({action:'anual',year});
 window.assignChecks=values=>checksApi({...values,action:'fusionar'});
 async function checksApi(payload){
- const key=await clave('codede');
- if(!key)throw Error('Consulta cancelada.');
- const r=await fetch('https://br-fragrant-dew-bduj2wj3-chequesobras.compute.c-8.us-east-2.aws.neon.tech/cruces',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key.trim()},body:JSON.stringify(payload),signal:AbortSignal.timeout(30000)});
+ const key=municipalBridge?null:await clave('codede');
+ if(!municipalBridge&&!key)throw Error('Consulta cancelada.');
+ const r=municipalBridge?await municipalPost('cruces',payload):await fetch('https://br-fragrant-dew-bduj2wj3-chequesobras.compute.c-8.us-east-2.aws.neon.tech/cruces',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key.trim()},body:JSON.stringify(payload),signal:AbortSignal.timeout(30000)});
  if(r.status===401){sessionStorage.removeItem('clave_cuentas_codede');throw Error('Revisá la clave de reportes de Cuentas y CODEDE.')}
  const data=await r.json();
  if(!r.ok||!data.ok||!Array.isArray(data.filas))throw Error('No fue posible consultar el consolidado de cheques.');
  return data;
 };
 window.accountsRequest=async function(action,consultation){
-  var password=await clave('codede');
-  if(!password)throw new Error('Operación cancelada.');
+  var password=municipalBridge?null:await clave('codede');
+  if(!municipalBridge&&!password)throw new Error('Operación cancelada.');
   var payload=Object.assign({},consultation,{action:action});
-  var response=await fetch('https://br-fragrant-dew-bduj2wj3-cuentascodede.compute.c-8.us-east-2.aws.neon.tech/accounts',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+password},body:JSON.stringify(payload),signal:AbortSignal.timeout(25000)});
+  var response=municipalBridge?await municipalPost('accounts',payload):await fetch('https://br-fragrant-dew-bduj2wj3-cuentascodede.compute.c-8.us-east-2.aws.neon.tech/accounts',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+password},body:JSON.stringify(payload),signal:AbortSignal.timeout(25000)});
   if(response.status===401)sessionStorage.removeItem('clave_cuentas_codede');
   if(response.status===404)throw new Error('La base de datos de cuentas todavía no está habilitada.');
   var result=await response.json();
@@ -68,9 +75,9 @@ window.accountsRequest=async function(action,consultation){
   return result;
 };
 window.reportsRequest=async function(action,payload){
-  var password=await clave('codede');
-  if(!password)throw Error('Se necesita la clave de acceso para consultar y guardar reportes.');
-  var response=await fetch('https://br-fragrant-dew-bduj2wj3-reportessicoin.compute.c-8.us-east-2.aws.neon.tech/reports',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+password},body:JSON.stringify(Object.assign({},payload,{action:action})),signal:AbortSignal.timeout(30000)});
+  var password=municipalBridge?null:await clave('codede');
+  if(!municipalBridge&&!password)throw Error('Se necesita la clave de acceso para consultar y guardar reportes.');
+  var response=municipalBridge?await municipalPost('reports',Object.assign({},payload,{action:action})):await fetch('https://br-fragrant-dew-bduj2wj3-reportessicoin.compute.c-8.us-east-2.aws.neon.tech/reports',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+password},body:JSON.stringify(Object.assign({},payload,{action:action})),signal:AbortSignal.timeout(30000)});
   if(response.status===401)sessionStorage.removeItem('clave_cuentas_codede');
   if(response.status===404)throw Error('El servicio de reportes en Neon todavía no está habilitado.');
   var result=await response.json();
