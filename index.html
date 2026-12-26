@@ -4939,20 +4939,35 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
     const task=syncExpenseReport(report).finally(()=>expenseSyncs.delete(key));
     expenseSyncs.set(key,task);return task;
   };
+  // Los importes se guardan como texto en el archivo del Centro de reportes.
+  // Solo convertir los campos de dinero. El código 011 y los demás identificadores conservan sus ceros.
+  function expenseRowValues(values){
+    const cells=values.map(value=>String(value??'').trim());
+    const nonempty=[];
+    cells.forEach((value,index)=>{if(value!=='')nonempty.push(index);});
+    const first=cells[nonempty[0]],second=cells[nonempty[1]];
+    const isTotal=/^TOTAL\s*:\s*$/i.test(first);
+    const isDetail=/^\d{3}$/.test(first)&&/^\d{2}-\d{4}-\d{4}$/.test(second);
+    if(!isTotal&&!isDetail)return cells;
+    for(const index of nonempty.slice(isTotal?1:3)){
+      const s=cells[index];
+      if(/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(s)){
+        const value=Number(s.replace(/,/g,''));
+        if(Number.isSafeInteger(Math.round(value*100)))cells[index]=value;
+      }
+    }
+    return cells;
+  }
   async function syncExpenseReport(report){
     if(report.type!=='Egresos')throw Error('Solo Egresos consolidado actualiza el presupuesto.');
     const from=report.from,to=report.date;
     const validDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
     if(!validDate(from)||!validDate(to)||!from.endsWith('-01-01')||from>to||from.slice(0,4)!==to.slice(0,4))throw Error('El presupuesto requiere un corte acumulado desde el 1 de enero. El reporte queda conservado.');
     if(!neonClient)throw Error('No hay conexión con el presupuesto.');
-    // Recover original row positions. Only decimal amounts become numbers; codes keep their zeros.
     const rows=[];
     for(const row of report.sheets[0].rows){
       if(!Number.isInteger(row.number)||row.number<1||row.number>20000)throw Error('Número de fila inválido.');
-      rows[row.number-1]=row.values.map(value=>{
-        const s=String(value??'').trim();
-        return /^-?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}$/.test(s)?Number(s.replace(/,/g,'')):s;
-      });
+      rows[row.number-1]=expenseRowValues(row.values);
     }
     for(let i=0;i<rows.length;i++)if(!rows[i])rows[i]=[];
     const response=await fetch('control-egresos.html',{credentials:'same-origin'});
