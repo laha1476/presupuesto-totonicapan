@@ -106,7 +106,10 @@ body{background:var(--paper);color:var(--text);font-family:var(--sans);padding-b
 #btnRefresh{width:100%;padding:10px 12px;border-radius:7px;border:1px solid #4a5578;background:rgba(241,234,211,.06);color:#F1EAD3;cursor:pointer;font-size:13px;font-weight:600;font-family:var(--sans);}
 #btnRefresh:hover{background:rgba(241,234,211,.14);}
 .main{margin-left:264px;min-width:0;overflow-x:clip;}
-html,body{overflow-x:hidden;max-width:100%;}
+/* Evitar que body capture el desplazamiento de la barra superior. */
+html{overflow-x:hidden;max-width:100%;}
+body{max-width:100%;overflow-x:visible;}
+@media(max-width:430px){.topbar-in{gap:8px;padding-block:10px}.topbar-title p{white-space:normal}.topbar-title p b{white-space:nowrap}}
 .table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;}
 .topbar{position:sticky;top:0;z-index:800;background:rgba(239,234,224,.94);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--rule);}
 .topbar-in{max-width:1180px;margin:0 auto;padding:14px 20px;display:flex;align-items:center;gap:14px;}
