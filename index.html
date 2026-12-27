@@ -598,6 +598,24 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <!-- jsPDF 2.5.1 + AutoTable 3.5.25. Independiente del ayudante. -->
 <script src="./pdf-municipal.js"></script>
+<script>
+(()=>{
+ const bridge=window.webkit?.messageHandlers?.municipal;
+ if(!bridge)return;
+ function send(blob,name){
+  if(!blob||!blob.size||blob.size>20000000){alert('Revisá el PDF. Debe tener contenido y no superar 20 MB.');return}
+  const reader=new FileReader();
+  reader.onload=()=>bridge.postMessage({action:'exportPDF',name,data:String(reader.result).split(',')[1]});
+  reader.onerror=()=>alert('No se pudo preparar el PDF.');
+  reader.readAsDataURL(blob);
+ }
+ window.sendMunicipalPDF=send;
+ const ctor=window.jspdf?.jsPDF||window.jsPDF;
+ ctor?.API?.events?.push(['initialized',function(){
+  this.save=function(name){send(this.output('blob'),name||'Informe.pdf');return this};
+ }]);
+})();
+</script>
 
 <div class="app">
 <button id="amFab" type="button" aria-haspopup="dialog">✦ &nbsp;Asistente municipal</button>
@@ -3491,6 +3509,18 @@ el('Read').onclick=()=>location.reload();
           html+='<details class="fc-info"><summary>'+esc(head)+'<br>'+esc(detail[0])+'</summary>'+detail.slice(1).map(v=>'<p>'+esc(v)+'</p>').join('')+
             (leaf&&!m.assigned?'<label><input type="checkbox" value="'+matched.indexOf(m)+'"> Vincular cheque '+esc(r.cheque)+' a '+esc(code)+'</label>':'')+'</details>';
         }
+      }
+      if(leaf&&Array.isArray(o.renglones)&&o.renglones.length){
+        const title='Partidas de egresos ('+o.renglones.length+')';
+        lines.push(['head',title],['text','El cheque se presenta por separado. Los importes de cada partida son acumulados al corte.']);
+        html+='<details><summary>'+esc(title)+'</summary>';
+        for(const row of o.renglones){
+          const id=[row.codigo,row.clasificador,row.nombre].filter(Boolean).join(' · ');
+          const info=[['Vigente',row.vigente],['Devengado',row.devengado],['Pagado',row.pagado],['Disponible',row.saldoDisponible],['Por devengar',row.saldoPorDevengar]].map(([name,n])=>name+' '+(n==null||n===''||!Number.isFinite(+n)?'sin dato':fcMoney(+n))).join(' · ');
+          html+='<p><strong>'+esc(id)+'</strong><br>'+esc(info)+'</p>';
+          lines.push(['head',id],['text',info]);
+        }
+        html+='</details>';
       }
       out.innerHTML=html+'<p class="note-sm">'+esc(note)+'</p>';
       lines.push(['text',note]);

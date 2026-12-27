@@ -15,7 +15,7 @@ input[type=date]{-webkit-appearance:none;min-width:0;max-width:100%;box-sizing:b
 @media screen{#report.detail{table-layout:fixed;min-width:930px}#report.detail th:first-child{width:110px}#report.detail th:nth-child(2){width:22%}#report.detail th:nth-child(3){width:145px;text-align:right}#report.detail th:last-child{width:143px}#report.detail td:first-child{white-space:nowrap}}
 @media print{@page{size:letter landscape;margin:0}body.printingPDF>:not(#printPages){display:none!important}body.printingPDF #printPages{display:block!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}body.printingPDF .paper{width:100%;height:auto;page-break-inside:avoid}body.printingPDF .paper+.paper{break-before:page;page-break-before:always}}
 #key{width:100%;font-size:16px}#key:focus{outline:3px solid #2670b6}#cut{background:#edf5fa;padding:10px;border-radius:8px;margin:8px 0}@media screen{.bank-return{position:sticky;top:0;z-index:50;background:#122f50}.bank-return a{display:block;margin:auto;max-width:1250px;padding:11px 20px;color:white;font-weight:600}}
-</style>
+#dlg{width:min(96vw,700px);max-width:96vw;max-height:90dvh;overflow:auto;overflow-wrap:anywhere}#dlg select{max-width:100%;min-width:0}#lines small{display:block;font-size:14px;line-height:1.5;color:#405369}#lines label{border:1px solid #bacadb;border-radius:10px;background:#f7fafe;padding:12px;margin:9px 0}#lines input{vertical-align:middle;width:20px;height:20px}#lines p{border-left:4px solid #195798;background:#eaf3ff;padding:12px;font-size:15px}#lines{margin:12px 0}#dlg h2{position:sticky;top:-1px;background:white;padding:8px 0;z-index:1}#dlg #close{position:sticky;bottom:0}#lines input[type=checkbox]{accent-color:#14578a}</style>
 <header><div><small>MUNICIPALIDAD DE TOTONICAPÁN &nbsp; / &nbsp; TESORERÍA</small><h1>Cheques y pagos por obra</h1><a id="ayudante" href="./municipal-safari-piloto.user.js" download>Ayudante de Safari<span id="versionAyudante"></span></a></div></header>
 <nav class="no bank-return"><a href="./">‹ Volver al tablero</a></nav>
 <main>
@@ -40,11 +40,29 @@ input[type=date]{-webkit-appearance:none;min-width:0;max-width:100%;box-sizing:b
 <div class=scroll><table id=report></table></div>
 <div class=no><button id=prev>Anterior</button> <span id=page></span> <button id=next>Siguiente</button></div>
 <small>Consulta de trabajo. Solo los cheques conciliados entran en los totales. Las propuestas requieren revisión del expediente. Una discrepancia puede mostrar una fila por fuente.</small></section>
-<dialog id=dlg><h2>Revisar pago</h2><p id=detail></p><div id=edit><label>Obra del presupuesto<select id=pick></select></label><p>Confirmá solo si el expediente respalda la obra. Si hay varias, dejalo pendiente.</p><button id=assign class=go>Confirmar selección</button></div><button id=close>Cerrar</button></dialog></main>
+<dialog id=dlg><h2>Revisar pago</h2><p id=detail></p><div id=edit><label>Obra del presupuesto<select id=pick></select></label><p>Confirmá la obra solo si corresponde al expediente. Podés incluir varias partidas en el extracto.</p><div id=lines aria-live=polite></div><button id=assign class=go>Confirmar obra</button></div><button id=close>Cerrar</button></dialog></main>
 <dialog id=preview class=no aria-label="Vista previa PDF"><div class=tools><strong>Vista previa PDF</strong><button class=go id=sharePdf>Compartir</button><a id=savePdf download>Guardar PDF</a><button id=printPdf>Imprimir</button><a id=openPdf target=_blank rel=noopener>Abrir PDF</a><button id=leave>Cerrar</button></div>
 <small id=hint role=status></small><div id=sheet></div><div class="tools pages"><button id=backPage>Anterior</button><span id=num aria-live=polite></span><button id=forwardPage>Siguiente</button></div></dialog>
 <div id=printPages></div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="./pdf-municipal.js"></script>
+<script>
+(()=>{
+ const bridge=window.webkit?.messageHandlers?.municipal;
+ if(!bridge)return;
+ function send(blob,name){
+  if(!blob||!blob.size||blob.size>20000000){alert('Revisá el PDF. Debe tener contenido y no superar 20 MB.');return}
+  const reader=new FileReader();
+  reader.onload=()=>bridge.postMessage({action:'exportPDF',name,data:String(reader.result).split(',')[1]});
+  reader.onerror=()=>alert('No se pudo preparar el PDF.');
+  reader.readAsDataURL(blob);
+ }
+ window.sendMunicipalPDF=send;
+ const ctor=window.jspdf?.jsPDF||window.jsPDF;
+ ctor?.API?.events?.push(['initialized',function(){
+  this.save=function(name){send(this.output('blob'),name||'Informe.pdf');return this};
+ }]);
+})();
+</script>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script>
 'use strict';
@@ -160,10 +178,10 @@ function cross(c,b,from,to,confirmed){
  return res.sort((a,b)=>b.fecha.localeCompare(a.fecha)||a.cheque.localeCompare(b.cheque))
 }
 function suggest(rows,obras){
- const cat=obras.map(o=>({...o,key:norm(o.nombre)})).filter(o=>o.key.length>=18&&!/^sin obra/.test(o.key));
+ const cat=obras.map(o=>({...o,key:normalizeProject(o.nombre)})).filter(o=>o.key.length>=18&&!/^sin obra/.test(o.key));
  for(const r of rows){
   if(r.estado!=='Conciliado'||r.obra)continue;
-  const s=' '+norm(r.desc)+' ',hits=cat.filter(o=>s.includes(' '+o.key+' ')||norm(r.sugerencia)===o.key);
+  const s=' '+normalizeProject(r.desc)+' ',hits=cat.filter(o=>s.includes(' '+o.key+' ')||norm(r.sugerencia)===o.key);
   if(hits.length===1)r.sugerencia=hits[0].codigo+' · '+hits[0].nombre;
   if(hits.length>1)r.sugerencia='Varias coincidencias. Revisar expediente.'
  }
@@ -207,7 +225,7 @@ async function processFiles(automatic=false){
  if(verified)$('state').textContent='Entidad, cuenta y fechas verificadas';
  issue=[...c.issues,...l.issues];refresh();install(data,a,b);account=verified?c.account:'';
  msg('Leídos '+c.out.length+' registros de Cheques y '+l.out.length+' de Boletín. Otros movimientos excluidos: '+l.skip+'. '+(issue.length?'Revisá las filas omitidas en el Excel exportado.':'Revisá el detalle antes de guardar.'),!!issue.length);
- if(municipalBridge||$('key').value){
+ if(municipalBridge||reportKey()){
  const source=rows;try{await catalog()}catch(e){$('info').textContent=e.message}
  if(source!==rows)return;
  if(automatic===true&&verified&&!issue.length&&$('autosave').checked){await saveCross();$('msg').scrollIntoView({block:'center'});return}
@@ -262,13 +280,124 @@ function draw(print=false){
  }
  if(!data.length)body.insertRow().insertCell().textContent='Sin resultados'
 }
+function normalizeProject(v){return norm(v).replace(/\b(?:codede|acdd|consejo departamental de desarrollo)\b/g,' ').replace(/\s+/g,' ').trim().replace(/\btotonicapan(?: totonicapan)+$/,'totonicapan')}
+function candidateWorks(r,list){
+ const text=' '+normalizeProject(r.desc)+' ';
+ return list.filter(o=>{
+  const name=normalizeProject(o.nombre);
+  return name.length>=22&&name.split(' ').length>=5&&text.includes(' '+name+' ');
+ });
+}
+const budgetCache=new Map(),lineChoices=new WeakMap();
+async function budgetAt(cut){
+ if(budgetCache.has(cut))return budgetCache.get(cut);
+ const pending=(async()=>{
+  const all=[];
+  for(let offset=0;offset<200000;offset+=1000){
+   const response=await fetch('https://br-fragrant-dew-bduj2wj3-presupuesto.compute.c-8.us-east-2.aws.neon.tech/q',{method:'POST',headers:{'Content-Type':'application/json'},redirect:'error',signal:AbortSignal.timeout(45000),body:JSON.stringify({t:'budget_obras_snapshots',op:'select',f:[['in','period_end',[cut]]],order:[['period_end',true],['id',true]],head:false,cols:'*',range:[offset,offset+999]})});
+   if(!response.ok)throw Error();
+   const {data,error}=await response.json();
+   if(error||!Array.isArray(data)||data.some(x=>x.period_end!==cut))throw Error();
+   all.push(...data);if(data.length<1000)return all;
+  }
+  throw Error()
+ })();
+ budgetCache.set(cut,pending);
+ try{return await pending}catch(e){budgetCache.delete(cut);throw e}
+}
+let requestLine=0;
+const workValue=o=>o.codigo+' · '+o.nombre;
+const lineFields=[['vigente','Vigente'],['devengado','Devengado'],['pagado','Pagado'],['saldoDisponible','Disponible'],['saldoPorDevengar','Por devengar']];
+const centsLine=v=>v==null||String(v).trim()===''||!Number.isSafeInteger(Math.round(Number(v)*100))?null:Math.round(Number(v)*100);
+function lineTotals(lines){
+ return lineFields.map(([k,label])=>{
+  const values=lines.map(a=>centsLine(a[k]));
+  return label+' '+(values.includes(null)?'sin dato':fmt(values.reduce((a,b)=>a+b,0)));
+ }).join(' · ');
+}
+function exportExtract(lines,o,r){
+ const doc=new window.jspdf.jsPDF({unit:'mm',format:'letter'});
+ const navy='#153454',ink='#19324a',muted='#4d647a',teal='#12675c';
+ const margin=14,W=doc.internal.pageSize.getWidth(),usable=W-margin*2;
+ const write=(str,y,size=10,bold=false,color=ink,x=margin,align='left')=>doc.setFont('helvetica',bold?'bold':'normal').setFontSize(size).setTextColor(color).text(String(str),x,y,{align});
+ doc.setFillColor(navy).rect(0,0,W,28,'F');
+ write('MUNICIPALIDAD DE TOTONICAPÁN',10,9,true,'#ffffff');
+ write('Extracto de obra',21,18,true,'#ffffff');
+ write('Egresos al '+dt(o.corte),20,10,true,'#ffffff',W-margin,'right');
+ let y=38;
+ function put(txt,bold=false,size=10,color=ink){
+  doc.setFont('helvetica',bold?'bold':'normal').setFontSize(size);
+  for(const line of doc.splitTextToSize(String(txt),usable)){
+   if(y>257){doc.addPage();y=20}
+   write(line,y,size,bold,color);y+=size*.45+.65
+  }
+  y+=2
+ }
+ put(o.codigo,true,10,teal);put(o.nombre,true,12);
+ put('Cheque '+r.cheque+'   /   '+dt(r.fecha)+'   /   '+fmt(r.cent)+'   /   '+r.estado,true,12,navy);
+ put(r.benef||'Beneficiario sin dato');
+ put('Expediente '+(r.exp||'—')+'   ·   Pago '+(r.pago||'—')+'   ·   Tesorería '+(r.ref||'—'),false,9,muted);
+ put(r.desc,false,9,muted);y+=3;
+ put('Partidas seleccionadas ('+lines.length+') · Quetzales',true,12,navy);
+ const totals=lineFields.map(([key])=>{const vals=lines.map(a=>centsLine(a[key]));return vals.includes(null)?null:vals.reduce((a,b)=>a+b,0)});
+ const amount=c=>c===null?'—':fmt(c).slice(2);
+ doc.autoTable({startY:y,margin:{left:margin,right:margin,top:18,bottom:22},theme:'striped',
+  head:[['Renglón / clasificador','Vigente','Devengado','Pagado','Disponible','Por devengar']],
+  body:lines.map(a=>[a.codigo+'   /   '+a.clasificador+'\n'+(a.nombre||''),...lineFields.map(([key])=>amount(centsLine(a[key])))]),
+  foot:[['Total seleccionado',...totals.map(amount)]],showFoot:'lastPage',rowPageBreak:'avoid',
+  styles:{fontSize:8,cellPadding:2,halign:'right',valign:'middle',overflow:'linebreak'},
+  columnStyles:{0:{cellWidth:52,halign:'left'}},headStyles:{fillColor:navy},footStyles:{fillColor:teal}});
+ y=doc.lastAutoTable.finalY+9;
+ put((r.obra===workValue(o)?'Obra confirmada':'Vínculo por revisar')+'. Los importes son acumulados de Egresos. El cheque se presenta como referencia y no se distribuye entre las partidas.',false,9,muted);
+ for(let i=1;i<=doc.getNumberOfPages();i++){
+  doc.setPage(i);write('Consulta municipal    /    '+o.codigo,270,8,false,muted);
+  write(i+' / '+doc.getNumberOfPages(),270,8,false,muted,W-margin,'right');
+ }
+ doc.save('Extracto_'+o.codigo+'_'+o.corte+'.pdf')
+}
+async function listLines(){
+ const seq=++requestLine,r=chosen,out=$('lines'),o=obras.find(a=>workValue(a)===$('pick').value);
+ out.replaceChildren();
+ if(!o)return;
+ out.textContent='Consultando egresos…';
+ try{
+  const data=await budgetAt(o.corte);
+  if(seq!==requestLine||r!==chosen)return;
+  const hits=data.filter(a=>[a.programa_code,a.subprograma_code,a.proyecto_code,a.actividad_code,a.obra_code].filter(x=>x!=null).join('.')===o.codigo&&norm(a.obra_name)===norm(o.nombre));
+  if(hits.length!==1)throw Error();
+  const raw=hits[0].renglones,lines=Array.isArray(raw)?raw:JSON.parse(raw);
+  if(!Array.isArray(lines)||!lines.length)throw Error();
+  const stats=el('p',''),items=el('div',''),pdf=el('button','Guardar extracto PDF'),toggle=el('button','');
+  pdf.className='go';
+  const remembered=lineChoices.get(r),scope=o.codigo+'@'+o.corte;
+  const selected=()=>lines.filter((a,i)=>boxes[i].checked);
+  function redraw(){
+   const current=selected();lineChoices.set(r,{scope,flags:boxes.map(b=>b.checked)});
+   stats.textContent=current.length+' de '+lines.length+' partidas · '+lineTotals(current);
+   toggle.textContent=current.length===lines.length?'Desmarcar todas':'Marcar todas';pdf.disabled=!current.length
+  }
+  const boxes=lines.map((a,i)=>{
+   const box=el('input','');box.type='checkbox';box.checked=remembered?.scope===scope?remembered.flags[i]:true;box.onchange=redraw;
+   const label=el('label','');label.append(box,document.createTextNode(' '+a.codigo+' · '+a.clasificador),el('small',a.nombre),el('small',lineTotals([a])));items.append(label);return box
+  });
+  toggle.onclick=()=>{const yes=selected().length!==lines.length;boxes.forEach(b=>b.checked=yes);redraw()};
+  pdf.onclick=()=>{try{exportExtract(selected(),o,r)}catch{alert('No se pudo generar el extracto. Revisá la conexión e intentá de nuevo.')}};
+  out.replaceChildren(el('strong','Egresos al '+dt(o.corte)),el('small','El cheque se muestra una sola vez. Marcá las partidas del extracto. La selección de partidas se conserva mientras sigas en esta consulta. Solo se guarda el vínculo del cheque con la obra al guardar el cruce.'),stats,toggle,items,pdf);
+  redraw()
+ }catch{if(seq===requestLine){budgetCache.delete(o.corte);const retry=el('button','Reintentar consulta');retry.onclick=listLines;out.replaceChildren(el('p','No se pudo verificar el detalle de egresos de esta obra.'),retry)}}
+}
+$('pick').onchange=listLines;
+
 function inspect(r){
  chosen=r;$('detail').textContent=['Cheque '+r.cheque+' · '+dt(r.fecha)+' · '+fmt(r.cent),r.benef,r.desc,'Expediente '+(r.exp||'—')+' · Pago '+(r.pago||'—')+' · Tesorería '+(r.ref||'—'),r.fuente,r.obra||r.sugerencia].join('\n');
- $('edit').hidden=archive||r.estado!=='Conciliado';const choices=obras.map(o=>o.codigo+' · '+o.nombre);
+ $('edit').hidden=r.estado!=='Conciliado';$('assign').hidden=archive;$('assign').disabled=archive;const choices=obras.map(o=>o.codigo+' · '+o.nombre);
  if(r.obra&&!choices.includes(r.obra)&&r.obra!=='Sin obra aplicable')choices.push(r.obra);
- $('pick').replaceChildren(new Option('Pendiente',''),new Option('Sin obra aplicable'),...choices.map(v=>new Option(v,v)));$('pick').value=r.obra||(choices.includes(r.sugerencia)?r.sugerencia:'');$('dlg').showModal()
+ $('pick').replaceChildren(new Option('Pendiente',''),new Option('Sin obra aplicable'),...choices.map(v=>new Option(v,v)));const hits=candidateWorks(r,obras);
+ $('pick').value=r.obra||(hits.length===1?workValue(hits[0]):hits.length===0&&choices.includes(r.sugerencia)?r.sugerencia:'');
+ $('dlg').showModal();$('dlg').scrollTop=0;listLines();
+ if(!r.obra&&hits.length>1)$('lines').textContent='Varias obras coinciden. Elegí la que corresponda al expediente.'
 }
-$('assign').onclick=()=>{edits.add(chosen.cheque==='0'?'E'+chosen.exp:'C'+chosen.cheque.replace(/^0+/,''));chosen.obra=$('pick').value;refresh();draw();$('dlg').close();msg('Selección aplicada en pantalla. Guardá el cruce para conservarla.')};
+$('assign').onclick=()=>{if(archive||chosen?.estado!=='Conciliado')return;edits.add(chosen.cheque==='0'?'E'+chosen.exp:'C'+chosen.cheque.replace(/^0+/,''));chosen.obra=$('pick').value;refresh();draw();$('dlg').close();msg('Selección aplicada en pantalla. Guardá el cruce para conservarla.')};
 $('close').onclick=()=>$('dlg').close();
 for(const k of ['mes','filter','q','mode','voids','lo','hi'])$(k).oninput=()=>{
  if(k==='mes')chooseMonth();
@@ -349,7 +478,11 @@ $('sharePdf').onclick=async()=>{
  try{if(!navigator.share||!navigator.canShare?.({files:[pdfFile]}))throw Error();await navigator.share({files:[pdfFile],title:'Cheques y pagos por obra'})}
  catch(e){if(e.name!=='AbortError')$('hint').textContent='Tocá Abrir PDF y usá Compartir en Safari, o guardá el archivo.'}
 };
-$('printPdf').onclick=()=>{
+if(window.sendMunicipalPDF){
+  for(const id of ['savePdf','openPdf','sharePdf'])$(id).onclick=e=>{e.preventDefault();if(pdfFile)window.sendMunicipalPDF(pdfFile,pdfFile.name)};
+ }
+ $('printPdf').onclick=()=>{
+ if(window.sendMunicipalPDF&&pdfFile)return window.sendMunicipalPDF(pdfFile,pdfFile.name);
  const box=$('printPages');box.replaceChildren(...preview.pages.map(previewSheet));document.body.classList.add('printingPDF');window.print()
 };
 window.onbeforeprint=()=>{if(!preview)draw(true)};
@@ -406,7 +539,7 @@ async function api(action,values={}){
 }
 async function catalog(){
  if(!rows.length)throw Error('Primero cruzá o abrí una consulta.');
- const data=rows,result=await api('catalogo',{hasta:range.slice(-10)});if(data!==rows)return;obras=result.obras;
+ const data=rows,year=range.slice(0,4),hasta=!archive&&year===day.slice(0,4)?day:range.slice(-10),result=await api('catalogo',{hasta});if(data!==rows)return;obras=result.obras;
  $('info').textContent=obras.length?obras.length+' entradas presupuestarias al '+dt(obras[0].corte)+'. Revisá las propuestas por expediente.':'No hay corte de obras para este período.';
  suggest(rows,obras);draw()
 }
