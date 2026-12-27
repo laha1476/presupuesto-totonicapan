@@ -27,10 +27,14 @@ jobs:
           npm install --ignore-scripts --no-save --no-audit --no-fund jsdom@26.1.0 fake-indexeddb@6.0.1 xlsx@0.18.5
           node test-report-center.cjs
           node test-followup-analysis.cjs
+          node test.cjs
       - name: Preparar solo la aplicación pública
         run: |
           mkdir _site
           cp index.html cheques-obras.html accounts-csv.js accounts-neon.js control-egresos.html marcador.html municipal-safari-piloto.user.js municipal-safari.user.js pdf-municipal.js reports-center.css reports-center.js _site/
+          cp annual-neon.js _site/annual-neon.js
+          cmp index.html _site/index.html
+          cmp annual-neon.js _site/annual-neon.js
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
@@ -47,4 +51,5 @@ jobs:
     steps:
       - uses: actions/deploy-pages@v4
         id: deployment
+
 
