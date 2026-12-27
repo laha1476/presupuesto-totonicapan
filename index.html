@@ -6062,7 +6062,7 @@ $('File').onchange=async()=>{
 <button id="gaApply" class="gaBlue" hidden>Guardar listado de Totonicapán</button>
 </div></div>
 <div id="gaMsg" role="status"></div>
-<div class="gaFlex"><label>Origen<select id="gaSource"><option>Cheques por categoría</option><option>Expedientes del listado</option><option selected id="gaCards">Fichas de contratos</option><option>Saldos por proyecto · ambas categorías</option></select></label><label>Buscar<input type="search" id="gaFind" placeholder="Número, proveedor, NOG…"></label></div>
+<div class="gaFlex"><label>Origen<select id="gaSource"><option>Cheques por categoría</option><option>Expedientes del listado</option><option selected id="gaCards">Fichas de contratos</option><option>Saldos por proyecto · ambas categorías</option></select></label><label>Ordenar por<select id="gaSort"><option value="number">Año y número · menor a mayor</option><option value="number-desc">Año y número · mayor a menor</option><option value="date-desc">Fecha · más reciente primero</option><option value="date-asc">Fecha · más antigua primero</option></select></label><label>Buscar<input type="search" id="gaFind" placeholder="Número, proveedor, NOG…"></label></div>
 <div id="gaStats"></div>
 <div class="gaFlex"><button id="gaExport">Exportar Excel</button><button id="gaPrev">Anterior</button><span id="gaPage"></span><button id="gaNext">Siguiente</button></div>
 <div id="gaResult"></div>
@@ -6144,12 +6144,26 @@ function contracts(rows,docs){
  for(const c of cards)c.lines.sort((a,b)=>b.fecha.localeCompare(a.fecha));
  return cards;
 }
+// Años recientes primero; número natural dentro de cada año. Sin referencia, al final.
+const naturalNumber=new Intl.Collator('es',{numeric:true,sensitivity:'base'});
+function documentNumber(r){
+ const id=String(r.doc?.id??r.id??'').trim(),m=id.match(/^(.*?)\s*[-/]\s*(20\d{2})$/);
+ return {id,year:m?Number(m[2]):Number((r.doc?.fecha||r.fecha||'').slice(0,4))||0,num:m?m[1]:id};
+}
+function compareAnnual(a,b){
+ const mode=el('Sort').value,aa=documentNumber(a),bb=documentNumber(b);
+ const byNumber=()=>!aa.id!==!bb.id?(!aa.id?1:-1):bb.year-aa.year||naturalNumber.compare(aa.num,bb.num)*(mode==='number-desc'?-1:1);
+ const da=date(a.doc?.fecha||a.fecha),db=date(b.doc?.fecha||b.fecha);
+ const byDate=()=>!da!==!db?(!da?1:-1):(mode==='date-asc'?da.localeCompare(db):db.localeCompare(da));
+ return mode.startsWith('date')?byDate()||byNumber():byNumber()||byDate();
+}
 function amount(c){return c.count&&Number.isSafeInteger(c.sum)?money(c.sum):'Sin subtotal'}
 function cardFor(c){
  const d=c.doc,card=node('details','');card.className='gaBox';
  const label=d?'Contrato '+d.id:c.id?'Referencia '+c.id:'Revisar cheque '+(c.lines[0]?.id||'s/n');
  card.append(node('summary',label+' · '+(d?money(d.cent):c.lines.length+' movimiento(s)')));
  const first=c.lines[0];
+ card.append(node('small',(d?'Fecha del documento · ':'Último movimiento · ')+(date(d?.fecha||c.fecha)?day(d?.fecha||c.fecha):'Sin fecha')));
  card.append(node('strong',d?.obra||d?.detail||first?.obra||first?.name||first?.detail?.split('·').pop()||'Sin descripción'));
  if(d){
   card.append(node('div','Contratista · '+(d.name||'Sin dato')),node('small',['Exp. '+(d.exp||'—'),day(d.fecha),d.status,d.nog?'NOG/NPG '+d.nog:''].filter(Boolean).join(' · ')));
@@ -6173,7 +6187,7 @@ function fichas(){
  const year=end().slice(0,4),bank=checks.get(year),file=records.get(key()),q=norm(el('Find').value);
  const docs=file&&file.hasta<=end()?file.rows:[];
  const all=valid()?contracts(chequeRows(bank?.filas||[],1,end()),docs):[];
- view=all.filter(c=>norm([c.id,...Object.values(c.doc||{}),...c.lines.flatMap(r=>Object.values(r))].join(' ')).includes(q)).sort((a,b)=>b.fecha.localeCompare(a.fecha));
+ view=all.filter(c=>norm([c.id,...Object.values(c.doc||{}),...c.lines.flatMap(r=>Object.values(r))].join(' ')).includes(q)).sort(compareAnnual);
  const stats=el('Stats');stats.replaceChildren();
  if(!valid())stats.textContent='Revisá la fecha de corte.';
  else if(!file&&!bank)stats.textContent='Consultá los cheques del año o cargá un listado de contratos para ver las fichas.';
@@ -6364,7 +6378,7 @@ function render(){
  if(kind()&&source()===2)return fichas();
  const data=source()?records.get(key()):checks.get(end().slice(0,4));
  const q=norm(el('Find').value),first=end().slice(0,4)+'-01-01';
- view=!valid()||!data?[]:(source()?data.rows.filter(r=>data.snapshot?data.hasta<=end():r.fecha>=first&&r.fecha<=end()):chequeRows(data.filas,kind(),end())).filter(r=>norm(Object.values(r).join(' ')).includes(q)).sort((a,b)=>b.fecha.localeCompare(a.fecha));
+ view=!valid()||!data?[]:(source()?data.rows.filter(r=>data.snapshot?data.hasta<=end():r.fecha>=first&&r.fecha<=end()):chequeRows(data.filas,kind(),end())).filter(r=>norm(Object.values(r).join(' ')).includes(q)).sort(compareAnnual);
  paginate();
  const stats=el('Stats');stats.replaceChildren();
  if(!valid())stats.textContent='Elegí una fecha válida hasta hoy.';
@@ -6488,6 +6502,7 @@ async function queryBank(all){
 };
 el('Type').onchange=()=>{resetFile();el('Cards').hidden=el('Cards').disabled=!kind();el('Hint').hidden=!kind();el('Source').selectedIndex=kind()?2:0;el('Find').value='';msg('');refresh()};
 el('Date').onchange=()=>{invalidate();msg('');refresh()};
+el('Sort').onchange=refresh;
 el('Source').onchange=()=>{el('Find').value='';refresh()};
 el('Find').oninput=refresh;
 el('Prev').onclick=()=>{page--;render()};el('Next').onclick=()=>{page++;render()};
@@ -6512,6 +6527,7 @@ el('Open').onclick=()=>{
 <script src="annual-neon.js?v=1"></script>
 </body>
 </html>
+
 
 
 
