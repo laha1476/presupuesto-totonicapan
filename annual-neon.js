@@ -110,3 +110,127 @@
  setTimeout(()=>sync(),0);
 })();
 
+
+/* Dynamic purchase report R00817829. All monetary values use integer cents. */
+(()=>{
+ 'use strict';
+ const states=['CREADA','POR_APROBAR','RECEPCION','PAGADA','ANULADA','REVERTIDA'];
+ const columns=['id','exp','fecha','name','cent','status','detail','nit','reception','stateDate','reportDate'];
+ const normalize=value=>String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
+ const money=value=>'Q '+(value/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+ function date(value){
+  const match=String(value).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if(!match)return '';
+  const iso=match[3]+'-'+match[2]+'-'+match[1];
+  const parsed=new Date(iso+'T00:00:00Z');
+  return Number.isFinite(+parsed)&&parsed.toISOString().slice(0,10)===iso?iso:'';
+ }
+ function parse(book){
+  const sheets=book.SheetNames.map(name=>XLSX.utils.sheet_to_json(book.Sheets[name],{header:1,raw:true,defval:'',blankrows:false}));
+  const header=normalize(sheets[0].slice(0,30).flat().join(' '));
+  if(!header.includes('MUNICIPALIDAD DE TOTONICAPAN')||!header.includes('12100801')||!header.includes('R00817829')||!header.includes('DINAMICO DE ORDEN DE COMPRA'))throw Error('Elegí el Dinámico de Orden de Compra R00817829 de Totonicapán (12100801).');
+  const dateRow=sheets[0].find(row=>row.some(value=>normalize(value)==='FECHA:'));
+  const serial=dateRow?.find(value=>typeof value==='number'&&value>30000);
+  const parts=serial&&XLSX.SSF.parse_date_code(serial);
+  const reportDate=parts?[parts.y,String(parts.m).padStart(2,'0'),String(parts.d).padStart(2,'0')].join('-'):'';
+  if(!reportDate)throw Error('No se identificó la fecha de emisión del reporte.');
+  const blocks=[];let current=null,reportedTotal=null;
+  for(const rows of sheets)for(const row of rows){
+   if(typeof row[0]==='number'){
+    current={sequence:row[0],rows:[]};blocks.push(current);
+   }
+   if(row.some(value=>normalize(value)==='TOTAL')&&row[4]==='Total'&&typeof row[10]==='number')reportedTotal=Math.round(row[10]*100);
+   if(current)current.rows.push(row);
+  }
+  const seen=new Set();let total=0;
+  const records=blocks.map((block,index)=>{
+   const values=block.rows.flat().filter(value=>value!=='');
+   const stages=values.filter(value=>states.includes(normalize(value)));
+   const identity=block.rows.find(row=>typeof row[3]==='number'&&row[8]!==''&&row[8]!=null);
+   const amounts=block.rows.filter(row=>typeof row[10]==='number'&&row[4]!=='Total');
+   const dates=values.map(date).filter(Boolean);
+   const descriptions=amounts.flatMap(row=>row.slice(27)).filter(value=>typeof value==='string'&&value.trim());
+   const detail=descriptions.sort((a,b)=>b.length-a.length)[0]||'';
+   const reception=values.filter(value=>['TOTAL','PARCIAL'].includes(value));
+   if(block.sequence!==index+1||stages.length!==1||!identity||amounts.length!==1||!dates.length||!detail||!reception.length)throw Error('No se pudo interpretar completamente la orden '+block.sequence+'.');
+   const amount=amounts[0][10],cent=Math.round(amount*100),exp=String(identity[3]);
+   if(!Number.isSafeInteger(cent)||Math.abs(amount*100-cent)>0.001)throw Error('Importe inválido en expediente '+exp+'.');
+   const key=dates[0].slice(0,4)+'|'+exp;
+   if(seen.has(key))throw Error('Expediente repetido en el mismo ejercicio: '+exp+'.');
+   seen.add(key);total+=cent;
+   const supplier=detail.match(/^(.+?)\s+V\//i);
+   return {id:exp,exp,fecha:dates[0],name:supplier?supplier[1].trim():'',cent,status:normalize(stages[0]),detail,nit:String(identity[8]),reception:reception[0],stateDate:dates[1]||'',reportDate};
+  });
+  if(!records.length||reportedTotal===null||reportedTotal!==total)throw Error('La suma de órdenes no coincide con el total del archivo.');
+  return {records,reportDate,total};
+ }
+ window.purchaseOrdersReport={parse,columns};
+ const parent=document.querySelector('#gestionAnual .gaBody');if(!parent)return;
+ const make=(tag,text='')=>{const element=document.createElement(tag);element.textContent=text;return element};
+ const section=make('details'),heading=make('summary','Órdenes por aprobar'),body=make('div');section.className='gaBox';section.append(heading,body);parent.prepend(section);
+ const download=make('a','Descargar órdenes desde SICOIN GL');
+ download.href='https://sicoingl.minfin.gob.gt/presentacion/reportes/frmFrRepOrdenCompra.aspx?ID=00817827';download.target='_blank';download.rel='noopener';
+ const help=make('p','En SICOIN GL, ingresá con tu sesión y elegí Dinámico de Orden de Compra, detalle y formato Excel. Importá aquí el archivo descargado. Se leerán todas las hojas y se separarán las órdenes por ejercicio.');
+ const input=make('input');input.type='file';input.accept='.xls,.xlsx';input.setAttribute('aria-label','Importar Dinámico de Orden de Compra');
+ const state=make('select');state.setAttribute('aria-label','Estado de la orden');state.add(new Option('Todos los estados',''));for(const value of states)state.add(new Option(value==='POR_APROBAR'?'Por aprobar':value,value));state.value='POR_APROBAR';
+ const query=make('input');query.type='search';query.placeholder='Expediente, proveedor, NIT o descripción';query.setAttribute('aria-label',query.placeholder);
+ const status=make('p');status.setAttribute('role','status');
+ const summary=make('p'),rows=make('div'),save=make('button','Guardar órdenes del ejercicio en Neon'),exportButton=make('button','Exportar listado filtrado'),more=make('button','Ver más');save.hidden=true;
+ body.append(download,help,input,status,save,state,query,summary,exportButton,rows,more);
+ let pending=null,currentReport=null,limit=20,epoch=0,filtered=[];
+ const year=()=>window.municipalBudget.year();
+ const show=()=>{
+  const selected=year(),list=currentReport?.rows||[];
+  filtered=list.filter(row=>row.fecha.slice(0,4)===selected&&(!state.value||row.status===state.value)&&normalize([row.exp,row.name,row.nit,row.detail].join(' ')).includes(normalize(query.value)));
+  filtered.sort((a,b)=>a.fecha.localeCompare(b.fecha)||Number(a.exp)-Number(b.exp));
+  const total=filtered.reduce((sum,row)=>sum+row.cent,0);
+  heading.textContent='Órdenes por aprobar · '+selected;
+  summary.textContent=currentReport?filtered.length+' órdenes · '+money(total)+' · Reporte emitido el '+currentReport.reportDate.split('-').reverse().join('/'):'Importá un reporte de SICOIN GL o recuperá las consultas guardadas de '+selected+'.';
+  rows.replaceChildren();more.hidden=filtered.length<=limit;exportButton.disabled=!filtered.length;
+  for(const row of filtered.slice(0,limit)){
+   const card=make('details');card.className='gaLine';
+   card.append(make('summary','Exp. '+row.exp+' · '+money(row.cent)+' · '+row.fecha.split('-').reverse().join('/')),make('p',row.name||'Proveedor sin nombre en el reporte'),make('small','NIT '+row.nit+' · Etapa '+row.status+' · Recepción '+row.reception),make('p',row.detail));
+   const days=Math.floor((Date.parse(row.reportDate)-Date.parse(row.fecha))/86400000);
+   card.append(make('small',days+' días desde la creación hasta la emisión del reporte'));rows.append(card);
+  }
+ };
+ input.onchange=async()=>{
+  const file=input.files[0],token=++epoch;pending=null;save.hidden=true;if(!file)return;
+  status.textContent='Leyendo y comprobando todas las órdenes…';
+  try{
+   if(file.size>20e6)throw Error('El archivo supera 20 MB.');
+   const bytes=await file.arrayBuffer();if(token!==epoch)return;
+   const parsed=parse(XLSX.read(bytes,{type:'array',cellHTML:false,cellFormula:false}));
+   const selected=year(),selectedRows=parsed.records.filter(row=>row.fecha.slice(0,4)===selected);
+   if(!selectedRows.length)throw Error('El reporte no contiene órdenes creadas en '+selected+'.');
+   pending={rows:selectedRows,reportDate:parsed.reportDate,year:selected,name:file.name};currentReport=pending;
+   save.hidden=false;limit=20;show();
+   status.textContent='Archivo comprobado · '+parsed.records.length+' órdenes históricas · '+selectedRows.length+' del ejercicio '+selected+'. Vista previa pendiente de guardar.';
+  }catch(error){status.textContent=error.message;}
+ };
+ save.onclick=async()=>{
+  if(!pending||pending.year!==year())return;
+  const data=pending,token=epoch;save.disabled=true;
+  try{
+   const cutoff=data.reportDate.slice(0,4)===data.year?data.reportDate:data.year+'-12-31';
+   if(data.reportDate.slice(0,4)<data.year)throw Error('El reporte es anterior al ejercicio.');
+   await window.annualNeon.save('import-orders',cutoff,{name:'Dinámico de Orden de Compra R00817829 · '+data.name,cols:columns,rows:data.rows.map(row=>columns.map(column=>String(row[column]??'')))});
+   if(token===epoch){save.hidden=true;pending=null;status.textContent='Consultá el comprobante de guardado de Neon en esta pantalla.';}
+  }catch(error){status.textContent=error.message;}finally{save.disabled=false;}
+ };
+ window.addEventListener('annual-documents',event=>{
+  if(event.detail.year!==year()||pending)return;
+  const saved=event.detail.documents.find(item=>item.source==='import-orders'&&item.payload.cols.includes('reportDate')&&item.payload.cols.includes('reception'));
+  if(!saved){currentReport=null;show();return;}
+  const values=saved.payload.rows.map(row=>Object.fromEntries(saved.payload.cols.map((column,index)=>[column,row[index]])));
+  currentReport={rows:values.map(row=>({...row,cent:Number(row.cent)})),reportDate:values[0]?.reportDate||saved.cutoff};show();
+ });
+ window.addEventListener('budget-year-change',()=>{epoch++;pending=null;currentReport=null;input.value='';save.hidden=true;status.textContent='';limit=20;show();});
+ state.onchange=query.oninput=()=>{limit=20;show();};more.onclick=()=>{limit+=20;show();};
+ exportButton.onclick=()=>{
+  const book=XLSX.utils.book_new();
+  const values=[['Ejercicio',year(),'Reporte emitido',currentReport.reportDate],['Expediente','Fecha de creación','Proveedor','NIT','Etapa','Estado de recepción','Fecha etapa','Monto Q','Descripción'],...filtered.map(row=>[row.exp,row.fecha,row.name,row.nit,row.status,row.reception,row.stateDate,row.cent/100,row.detail])];
+  XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(values),'Órdenes');XLSX.writeFile(book,'Ordenes-'+(state.value||'todos')+'-'+year()+'.xlsx');
+ };
+ show();
+})();
