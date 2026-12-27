@@ -167,12 +167,12 @@
  window.purchaseOrdersReport={parse,columns};
  const parent=document.querySelector('#gestionAnual .gaBody');if(!parent)return;
  const make=(tag,text='')=>{const element=document.createElement(tag);element.textContent=text;return element};
- const section=make('details'),heading=make('summary','Órdenes por aprobar'),body=make('div');section.className='gaBox';section.append(heading,body);parent.prepend(section);
+ const section=make('details'),heading=make('summary','Órdenes sin aprobar'),body=make('div');section.className='gaBox';section.append(heading,body);parent.prepend(section);
  const download=make('a','Descargar órdenes desde SICOIN GL');
  download.href='https://sicoingl.minfin.gob.gt/presentacion/reportes/frmFrRepOrdenCompra.aspx?ID=00817827';download.target='_blank';download.rel='noopener';
  const help=make('p','En SICOIN GL, ingresá con tu sesión y elegí Dinámico de Orden de Compra, CONSOLIDADO y formato Excel. Importá aquí el archivo descargado. Se leerán todas las hojas y se separarán las órdenes por ejercicio.');
  const input=make('input');input.type='file';input.accept='.xls,.xlsx';input.setAttribute('aria-label','Importar Dinámico de Orden de Compra');
- const state=make('select');state.setAttribute('aria-label','Estado de la orden');state.add(new Option('Todos los estados',''));for(const value of states)state.add(new Option(value==='POR_APROBAR'?'Por aprobar':value,value));state.value='POR_APROBAR';
+ const state=make('select');state.setAttribute('aria-label','Estado de la orden');state.add(new Option('Todos los estados',''));for(const value of states)state.add(new Option(value==='POR_APROBAR'?'Sin aprobar':value,value));state.value='POR_APROBAR';
  const query=make('input');query.type='search';query.placeholder='Expediente, proveedor, NIT o descripción';query.setAttribute('aria-label',query.placeholder);
  const status=make('p');status.setAttribute('role','status');
  const summary=make('p'),rows=make('div'),save=make('button','Guardar órdenes del ejercicio en Neon'),exportButton=make('button','Exportar listado filtrado'),more=make('button','Ver más');save.hidden=true;
@@ -184,7 +184,7 @@
   filtered=list.filter(row=>row.fecha.slice(0,4)===selected&&(!state.value||row.status===state.value)&&normalize([row.exp,row.name,row.nit,row.detail].join(' ')).includes(normalize(query.value)));
   filtered.sort((a,b)=>a.fecha.localeCompare(b.fecha)||Number(a.exp)-Number(b.exp));
   const total=filtered.reduce((sum,row)=>sum+row.cent,0);
-  heading.textContent='Órdenes por aprobar · '+selected;
+  heading.textContent='Órdenes sin aprobar · '+selected;
   summary.textContent=currentReport?filtered.length+' órdenes · '+money(total)+' · Reporte emitido el '+currentReport.reportDate.split('-').reverse().join('/'):'Importá un reporte de SICOIN GL o recuperá las consultas guardadas de '+selected+'.';
   rows.replaceChildren();more.hidden=filtered.length<=limit;exportButton.disabled=!filtered.length;
   for(const row of filtered.slice(0,limit)){
@@ -218,6 +218,28 @@
    if(token===epoch){save.hidden=true;pending=null;status.textContent='Consultá el comprobante de guardado de Neon en esta pantalla.';}
   }catch(error){status.textContent=error.message;}finally{save.disabled=false;}
  };
+ let nativeDay=null;
+ window.preparePurchaseOrders=()=>{
+  const day=window.municipalBudget.end();window.municipalBudget.assert(day);
+  nativeDay=day;pending=null;save.hidden=true;section.open=true;
+  const dialog=document.getElementById('gestionAnual');if(!dialog.open)dialog.showModal();
+  state.value='POR_APROBAR';status.textContent='Consultando órdenes en SICOIN GL…';return day;
+ };
+ window.receivePurchaseOrders=async(day,bytes)=>{
+  if(day!==nativeDay||day.slice(0,4)!==year())return false;
+  try{
+   const parsed=parse(XLSX.read(bytes,{type:'base64',cellHTML:false,cellFormula:false}));
+   const selected=year(),selectedRows=parsed.records.filter(row=>row.fecha.slice(0,4)===selected);
+   if(!selectedRows.length)throw Error('El reporte no contiene órdenes creadas en '+selected+'.');
+   const cutoff=parsed.reportDate.slice(0,4)===selected?parsed.reportDate:selected+'-12-31';
+   window.municipalBudget.assert(cutoff);
+   if(parsed.reportDate.slice(0,4)<selected)throw Error('El reporte es anterior al ejercicio.');
+   currentReport={rows:selectedRows,reportDate:parsed.reportDate};limit=20;show();
+   await window.annualNeon.save('import-orders',cutoff,{name:'Dinámico de Orden de Compra R00817829',cols:columns,rows:selectedRows.map(row=>columns.map(column=>String(row[column]??'')))});
+   status.textContent='Órdenes verificadas. Consultá el comprobante de guardado de Neon en esta pantalla.';return true;
+  }catch(error){status.textContent=error.message;return false;}
+ };
+ window.finishPurchaseOrders=note=>{nativeDay=null;if(note)status.textContent=note;};
  window.addEventListener('annual-documents',event=>{
   if(event.detail.year!==year()||pending)return;
   const saved=event.detail.documents.find(item=>item.source==='import-orders'&&item.payload.cols.includes('reportDate')&&item.payload.cols.includes('reception'));
@@ -225,7 +247,7 @@
   const values=saved.payload.rows.map(row=>Object.fromEntries(saved.payload.cols.map((column,index)=>[column,row[index]])));
   currentReport={rows:values.map(row=>({...row,cent:Number(row.cent)})),reportDate:values[0]?.reportDate||saved.cutoff};show();
  });
- window.addEventListener('budget-year-change',()=>{epoch++;pending=null;currentReport=null;input.value='';save.hidden=true;status.textContent='';limit=20;show();});
+ window.addEventListener('budget-year-change',()=>{epoch++;nativeDay=null;pending=null;currentReport=null;input.value='';save.hidden=true;status.textContent='';limit=20;show();});
  state.onchange=query.oninput=()=>{limit=20;show();};more.onclick=()=>{limit+=20;show();};
  exportButton.onclick=()=>{
   const book=XLSX.utils.book_new();
