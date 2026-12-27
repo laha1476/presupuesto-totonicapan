@@ -52,6 +52,15 @@ return (useDevice?municipalPost('q',q):fetch(API+'/q',{method:'POST',headers:h,b
  const err=j?.error;
  return {error:{status:r.status,message:err?.message||err||'Respuesta inválida del servicio de presupuesto.'}};
 }).catch(function(e){return{error:{network:true,message:e.message}}})}).then(ok,ko)};
+window.annualRequest=async payload=>{
+ const dialog=document.getElementById('gestionAnual'),reopen=!municipalBridge&&!sessionStorage.getItem('clave_cuentas_codede')&&dialog?.open;
+ if(reopen)dialog.close();
+ let key;try{key=municipalBridge?null:await clave('codede')}finally{if(reopen&&!dialog.open)dialog.showModal()}
+ if(!municipalBridge&&!key)throw Error('Consulta cancelada.');
+ const r=municipalBridge?await municipalPost('cruces',payload):await fetch('https://br-fragrant-dew-bduj2wj3-chequesobras.compute.c-8.us-east-2.aws.neon.tech/cruces',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key.trim()},body:JSON.stringify(payload),signal:AbortSignal.timeout(30000)});
+ if(r.status===401){sessionStorage.removeItem('clave_cuentas_codede');throw Error('Revisá el acceso a reportes.')}
+ const data=await r.json();if(!r.ok||!data.ok){const e=Error(data.error||'Neon no confirmó la consulta.');e.conflict=data.conflict===true;throw e}return data;
+};
 window.readAnnualChecks=year=>checksApi({action:'anual',year});
 window.assignChecks=values=>checksApi({...values,action:'fusionar'});
 async function checksApi(payload){
@@ -6043,14 +6052,14 @@ $('File').onchange=async()=>{
 <div class="gaFlex"><label>Consulta<select id="gaType"><option>Órdenes de compra</option><option selected>Contratos</option></select></label><label>Del 1 de enero al<input id="gaDate" type="date"></label></div>
 <small id="gaHint">Solo consulta · Fichas por contrato y movimientos del año. No se modifica SICOIN GL.</small><div class="gaFlex"><button id="gaChecks" class="gaBlue">Consultar cheques del año</button><button id="gaImport">Abrir Excel o CSV de SICOIN</button></div>
 <div id="gaUpload" class="gaBox" hidden>
-<strong id="gaTitle"></strong><small>Usá un listado de Totonicapán con una fila por expediente. Se lee en este dispositivo y se conserva mientras esta página siga abierta. No se modifica SICOIN ni el presupuesto.</small>
+<strong id="gaTitle"></strong><small>Usá un listado de Totonicapán con una fila por expediente. Después de revisar las columnas, el listado se guardará en Neon para consultarlo desde tus dispositivos.</small>
 <input id="gaFile" type="file" accept=".xlsx,.xls,.csv">
 <div id="gaConfig" hidden>
 <div class="gaFlex"><label>Hoja<select id="gaSheet"></select></label><label>Fila de títulos<input id="gaHead" type="number" min="1" step="1"></label></div>
 <div id="gaMap" class="gaFlex"></div>
 <button id="gaPreview">Revisar listado</button>
 <div id="gaReport"></div>
-<button id="gaApply" class="gaBlue" hidden>Ver listado de Totonicapán</button>
+<button id="gaApply" class="gaBlue" hidden>Guardar listado de Totonicapán</button>
 </div></div>
 <div id="gaMsg" role="status"></div>
 <div class="gaFlex"><label>Origen<select id="gaSource"><option>Cheques por categoría</option><option>Expedientes del listado</option><option selected id="gaCards">Fichas de contratos</option><option>Saldos por proyecto · ambas categorías</option></select></label><label>Buscar<input type="search" id="gaFind" placeholder="Número, proveedor, NOG…"></label></div>
@@ -6162,7 +6171,7 @@ function cardFor(c){
 }
 function fichas(){
  const year=end().slice(0,4),bank=checks.get(year),file=records.get(key()),q=norm(el('Find').value);
- const docs=file?.hasta===end()?file.rows:[];
+ const docs=file&&file.hasta<=end()?file.rows:[];
  const all=valid()?contracts(chequeRows(bank?.filas||[],1,end()),docs):[];
  view=all.filter(c=>norm([c.id,...Object.values(c.doc||{}),...c.lines.flatMap(r=>Object.values(r))].join(' ')).includes(q)).sort((a,b)=>b.fecha.localeCompare(a.fecha));
  const stats=el('Stats');stats.replaceChildren();
@@ -6171,7 +6180,7 @@ function fichas(){
  else{
   const n=view.filter(c=>c.doc).length,u=view.filter(c=>!c.id&&!c.doc).length;
   stats.append(node('strong',n+' del listado · '+(view.length-n-u)+' referencias sin listado · '+u+' por revisar'),node('small','Desde el 1 de enero hasta '+day(end())+' · '+(bank?'Cheques hasta '+(bank.hasta?day(bank.hasta):'fecha desconocida'):'Cheques sin consultar')),node('small','Las referencias por texto son orientativas. Los subtotales de cheques no confirman pagos contractuales ni se descuentan del saldo.'));
-  if(file&&file.hasta!==end())stats.append(node('strong','Listado oculto. Volvé al corte '+day(file.hasta)+' o cargá el archivo del nuevo corte.'));else if(file)stats.append(node('small',file.name+' · contratos por fecha del documento. Los importes corresponden al corte del archivo.'));
+  if(file&&file.hasta>end())stats.append(node('strong','Listado oculto. Volvé al corte '+day(file.hasta)+' o cargá el archivo del nuevo corte.'));else if(file)stats.append(node('small',file.name+' · contratos por fecha del documento. Los importes corresponden al corte del archivo.'));
   if(bank&&(!bank.hasta||bank.hasta<end()))stats.append(node('strong','Cobertura de cheques incompleta o sin verificar.'));
  }
  paginate();const out=el('Result');out.replaceChildren();
@@ -6229,7 +6238,7 @@ function expKey(cut,type,exp){
  const n=String(exp??'').trim();
  return /^[0-9]+$/.test(n)&&!/^0+$/.test(n)?[cut,type,n.replace(/^0+/,'')].join('|'):'';
 }
-function related(r){return filesByExp.get(expKey(end(),r.category,r.exp))||[]}
+function related(r){return filesByExp.get(expKey(end().slice(0,4),r.category,r.exp))||[]}
 function appendFiles(x,r){
  const refs=related(r);
  if(!refs.length)return;
@@ -6252,7 +6261,7 @@ function indexAnnual(index,cut,data){
   if(exp<0)return;
  }
  for(const row of rows){
-  const k=expKey(cut,index===1?'Contrato':'Orden',row[exp]);if(!k)continue;
+  const k=expKey(cut.slice(0,4),index===1?'Contrato':'Orden',row[exp]);if(!k)continue;
   const line=['Orden electrónica','Contrato','Orden ordinaria'][index]+' · '+row.map((v,i)=>v&&labels[i]?labels[i]+' '+v:'').filter(Boolean).join(' · ');
   if(!filesByExp.has(k))filesByExp.set(k,[]);
   const list=filesByExp.get(k);if(!list.includes(line))list.push(line);
@@ -6272,6 +6281,34 @@ function connectAnnual(){
  window.receiveAnnual.withFiles=true;
 }
 el('Date').addEventListener('change',()=>filesByExp.clear());
+window.addEventListener('annual-checks',e=>{checks.set(e.detail.year,e.detail.data);if(e.detail.year===end().slice(0,4))refresh()});
+window.addEventListener('annual-documents',e=>{
+ const y=e.detail.year;if(y!==end().slice(0,4))return;
+ const docs=e.detail.documents.filter(d=>d.cutoff<=end()).sort((a,b)=>a.cutoff.localeCompare(b.cutoff)||String(a.created_at).localeCompare(String(b.created_at)));
+ filesByExp.clear();records.delete(y+'-0');records.delete(y+'-1');
+ let orderRows=[],orderCut='';
+ for(const doc of docs){
+  const {cols,rows}=doc.payload,contract=doc.source.includes('contracts');
+  const exp=cols.findIndex(c=>/^EXPEDIENTE$|^EXP$/.test(norm(c)));
+  for(const row of rows){const k=expKey(y,contract?'Contrato':'Orden',row[exp]);if(!k)continue;
+   const text=doc.payload.name+' · corte '+day(doc.cutoff)+' · '+row.map((v,i)=>v?cols[i]+' '+v:'').filter(Boolean).join(' · ');
+   if(!filesByExp.has(k))filesByExp.set(k,[]);if(!filesByExp.get(k).includes(text))filesByExp.get(k).push(text);
+  }
+  let normalized;
+  if(doc.source.startsWith('import-'))normalized=rows.map(row=>{const r=Object.fromEntries(cols.map((c,i)=>[c,row[i]]));r.cent=/^-?\d+$/.test(r.cent)?Number(r.cent):null;return r});
+  else if(contract)normalized=rows.map(r=>({exp:r[0],id:r[1],name:r[2],cent:cents(r[3]),vig:r[4],inicio:r[7],vence:r[8],fecha:date(r[7]),status:r[10],detail:'Fase '+r[9],obra:'',nog:'',ampl:'',mod:'',anti:'',esti:'',pago:'',saldo:''}));
+  else{
+   const col=re=>cols.findIndex(c=>re.test(norm(c)));
+   const id=col(/^(ORDEN|NUMERO|NO ORDEN|NO DE ORDEN)$/),name=col(/PROVEEDOR|BENEFICIARIO/),amount=col(/MONTO|IMPORTE|TOTAL/),dt=col(/^CREADO$|FECHA/),state=col(/^ESTADO$/),nog=col(/NOG|NPG/);
+   normalized=rows.map(r=>({exp:r[exp]||'',id:r[id]||'',name:r[name]||'',cent:cents(r[amount]),fecha:date(r[dt]),status:r[state]||'',nog:r[nog]||'',obra:'',detail:doc.payload.name+' · '+cols.map((c,i)=>r[i]?c+' '+r[i]:'').filter(Boolean).join(' · ')}));
+  }
+  if(contract)records.set(y+'-1',{rows:normalized,name:doc.payload.name,hasta:doc.cutoff,snapshot:true});
+  else{orderRows.push(...normalized);orderCut=orderCut>doc.cutoff?orderCut:doc.cutoff}
+ }
+ if(orderRows.length)records.set(y+'-0',{rows:orderRows,name:'Órdenes guardadas en Neon (consultá el corte de cada fuente arriba)',hasta:orderCut,snapshot:true});
+ refresh();
+});
+
 
 function movement(r){
  const x=node('details','');x.className='gaLine';
@@ -6327,7 +6364,7 @@ function render(){
  if(kind()&&source()===2)return fichas();
  const data=source()?records.get(key()):checks.get(end().slice(0,4));
  const q=norm(el('Find').value),first=end().slice(0,4)+'-01-01';
- view=!valid()||!data?[]:(source()?data.rows.filter(r=>r.fecha>=first&&r.fecha<=end()):chequeRows(data.filas,kind(),end())).filter(r=>norm(Object.values(r).join(' ')).includes(q)).sort((a,b)=>b.fecha.localeCompare(a.fecha));
+ view=!valid()||!data?[]:(source()?data.rows.filter(r=>data.snapshot?data.hasta<=end():r.fecha>=first&&r.fecha<=end()):chequeRows(data.filas,kind(),end())).filter(r=>norm(Object.values(r).join(' ')).includes(q)).sort((a,b)=>b.fecha.localeCompare(a.fecha));
  paginate();
  const stats=el('Stats');stats.replaceChildren();
  if(!valid())stats.textContent='Elegí una fecha válida hasta hoy.';
@@ -6342,7 +6379,7 @@ function render(){
    if(r.cent==null)item.missing=true;else item.total+=r.cent;
    groups.set(state,item);
   }
-  for(const [state,item] of groups)stats.append(node('small',state+' · '+item.count+(source()&&!item.missing&&Number.isSafeInteger(item.total)?' · '+money(item.total):'')));
+  for(const [state,item] of groups)stats.append(node('small',state+' · '+item.count+(source()&&!data.snapshot&&!item.missing&&Number.isSafeInteger(item.total)?' · '+money(item.total):'')));
   if(data.hasta&&data.hasta<end())stats.append(node('strong',' Faltan datos posteriores al '+day(data.hasta)+'.'));
  }
  const out=el('Result');out.replaceChildren();
@@ -6419,13 +6456,19 @@ el('Preview').onclick=()=>{
  if(!rows.length)return msg('Sin registros válidos para el período.');
  rows.slice(0,3).forEach(r=>box.append(node('small',r.id+' · '+day(r.fecha)+' · '+r.name+' · '+money(r.cent))));
  pending={rows,name:el('File').files[0].name,hasta:end()};
- el('Apply').hidden=false;msg('Verificá que sea el listado de '+title()+' de la Municipalidad de Totonicapán. '+(records.has(key())?'Sustituirá la vista temporal de este año.':''));
+ el('Apply').hidden=false;msg('Verificá que sea el listado de '+title()+' de la Municipalidad de Totonicapán. '+(records.has(key())?'Guardará una nueva consulta de este año.':''));
 };
 function resetFile(){
  ++fileEpoch;invalidate();grid=null;book=null;el('File').value='';el('Upload').hidden=el('Config').hidden=true;
 }
 function refresh(){page=0;render()}
-el('Apply').onclick=()=>{if(!pending)return;records.set(key(),pending);resetFile();el('Source').selectedIndex=kind()?2:1;el('Find').value='';msg('Listado cargado para esta página.');refresh()};
+el('Apply').onclick=async()=>{
+ if(!pending)return;const data=pending,k=key(),type=kind(),cols=listFields().map(x=>x[0]);el('Apply').disabled=true;
+ try{if(!window.annualNeon)throw Error('No se cargó el servicio de guardado.');
+ await window.annualNeon.save(type?'import-contracts':'import-orders',data.hasta,{name:data.name,cols,rows:data.rows.map(r=>cols.map(c=>String(r[c]??'')))});
+ records.set(k,data);resetFile();el('Source').selectedIndex=type?2:1;el('Find').value='';msg('Revisá el comprobante de sincronización de arriba.');refresh();
+ }catch(e){msg(e.message)}finally{el('Apply').disabled=false}
+};
 el('Import').onclick=()=>{el('Upload').hidden=false;el('Title').textContent='Consultar archivo · '+title();msg('')};
 el('Projects').onclick=()=>{connectAnnual();if(!valid())return msg('Revisá el corte.');el('Source').selectedIndex=3;el('Find').value='';refresh();return queryBank(true)};
 el('Checks').onclick=()=>queryBank(false);
@@ -6466,6 +6509,7 @@ el('Open').onclick=()=>{
 })();
 </script>
 
+<script src="annual-neon.js?v=1"></script>
 </body>
 </html>
 
