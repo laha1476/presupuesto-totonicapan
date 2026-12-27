@@ -170,7 +170,7 @@
  const section=make('details'),heading=make('summary','Órdenes por aprobar'),body=make('div');section.className='gaBox';section.append(heading,body);parent.prepend(section);
  const download=make('a','Descargar órdenes desde SICOIN GL');
  download.href='https://sicoingl.minfin.gob.gt/presentacion/reportes/frmFrRepOrdenCompra.aspx?ID=00817827';download.target='_blank';download.rel='noopener';
- const help=make('p','En SICOIN GL, ingresá con tu sesión y elegí Dinámico de Orden de Compra, detalle y formato Excel. Importá aquí el archivo descargado. Se leerán todas las hojas y se separarán las órdenes por ejercicio.');
+ const help=make('p','En SICOIN GL, ingresá con tu sesión y elegí Dinámico de Orden de Compra, CONSOLIDADO y formato Excel. Importá aquí el archivo descargado. Se leerán todas las hojas y se separarán las órdenes por ejercicio.');
  const input=make('input');input.type='file';input.accept='.xls,.xlsx';input.setAttribute('aria-label','Importar Dinámico de Orden de Compra');
  const state=make('select');state.setAttribute('aria-label','Estado de la orden');state.add(new Option('Todos los estados',''));for(const value of states)state.add(new Option(value==='POR_APROBAR'?'Por aprobar':value,value));state.value='POR_APROBAR';
  const query=make('input');query.type='search';query.placeholder='Expediente, proveedor, NIT o descripción';query.setAttribute('aria-label',query.placeholder);
