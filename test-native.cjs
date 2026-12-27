@@ -3,6 +3,8 @@ const fs=require('fs'),assert=require('node:assert/strict'),{JSDOM}=require('jsd
  const html=fs.readFileSync(__dirname+'/index.html','utf8');const part=html.slice(html.indexOf('<dialog id="gestionAnual"'),html.lastIndexOf('</body>'));
  const w=new JSDOM('<button id="gaOpen">Abrir</button>'+part,{url:'https://laha1476.github.io/presupuesto-totonicapan/',runScripts:'outside-only'}).window;
  const docs=new Map();let sent;
+ const NativeDate=w.Date;w.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:['2026-12-26T18:00:00Z']))}static now(){return NativeDate.parse('2026-12-26T18:00:00Z')}};
+ w.eval(html.match(/<head>\s*<script>([\s\S]*?)<\/script>/)[1]);
  w.indexedDB=new IDBFactory();w.XLSX=XLSX;w.webkit={messageHandlers:{municipalAccess:{},municipal:{postMessage:x=>sent=x}}};
  w.readAnnualChecks=async()=>({filas:[],hasta:'2026-12-26'});
  w.annualRequest=async b=>{if(b.action==='documents-read')return {ok:true,documents:[...docs.values()]};docs.set(b.source,{source:b.source,year:b.year,revision:'1',cutoff:b.cutoff,payload:b.document,created_at:new Date().toISOString(),request_id:b.request_id});return {ok:true,request_id:b.request_id}};

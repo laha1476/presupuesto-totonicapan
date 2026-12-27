@@ -55,3 +55,6 @@ function device(idb=new IDBFactory()){
 
 
 require('./test-fiscal.cjs');
+
+require('./test-daily-refresh.cjs');
+require('./test-purchase-native.cjs');
