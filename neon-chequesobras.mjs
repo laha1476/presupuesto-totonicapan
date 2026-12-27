@@ -1,3 +1,4 @@
+import {annualRoutes} from './annual-routes.mjs';
 import {neon} from '@neondatabase/serverless';
 
 const origin='https://laha1476.github.io';
@@ -33,6 +34,7 @@ export function createHandler(connect=neon,requestAuth=fetch){
    const query=async(q,v=[]) => (await sql.query(q,v,{fetchOptions:{signal:AbortSignal.timeout(18000)}})).rows;
    const iso=d=>typeof d==='string'&&/^20\d\d-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
    const {action,desde,hasta,filas,solicitud,id}=body;
+   if(action==='documents-read'||action==='documents-save')return await annualRoutes(body,query,json);
    if(action==='catalogo'&&iso(hasta)){
     const obras=await query(`SELECT DISTINCT period_end::text as corte,concat_ws('.',programa_code,subprograma_code,proyecto_code,actividad_code,obra_code) as codigo,obra_name as nombre FROM public.budget_obras_snapshots WHERE period_end=(SELECT max(period_end) FROM public.budget_obras_snapshots WHERE period_end BETWEEN date_trunc('year',$1::date)::date AND $1::date) AND length(trim(obra_name))>3 ORDER BY nombre`,[hasta]);
     return json({ok:true,obras})
@@ -101,3 +103,4 @@ SELECT revision::text,(SELECT count(*)::int FROM changed) n FROM lockyear`,[year
  };
 }
 export default {fetch:createHandler()};
+
