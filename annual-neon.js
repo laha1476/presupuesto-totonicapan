@@ -1,3 +1,27 @@
+/* Update records by source and fiscal year; absence never implies payment. */
+window.mergeAnnualDocument=function(source,previous,incoming){
+ const norm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
+ const cols=incoming.cols.map(norm);
+ const find=names=>cols.findIndex(c=>names.includes(c));
+ const exp=find(['EXP','EXPEDIENTE']),id=find(['ID','ORDEN','CONTRATO']);
+ const keys=source==='contracts'?[exp,id]:source==='import-orders'&&cols.includes('REPORTDATE')?[exp]:[id,exp].filter(i=>i>=0);
+ if(!keys.length||keys.some(i=>i<0))throw Error('No se identificó una clave única para actualizar este listado. Se conserva la consulta anterior.');
+ if(previous&&JSON.stringify(previous.cols.map(norm))!==JSON.stringify(cols))throw Error('Cambió el formato del listado. Se conserva la consulta anterior para revisar sus columnas.');
+ const key=row=>JSON.stringify(keys.map(i=>{const v=norm(row[i]);if(!v)throw Error('Hay registros sin identificador. No se actualizó el listado.');return /^\d+$/.test(v)?v.replace(/^0+(?=\d)/,''):v}));
+ const map=new Map();
+ for(const row of previous?.rows||[]){const k=key(row);if(map.has(k))throw Error('El listado anterior contiene identificadores repetidos. Revisalo antes de actualizar.');map.set(k,row.slice());}
+ const seen=new Set(),reportDate=find(['REPORTDATE']);let added=0,updated=0,unchanged=0;
+ for(const row of incoming.rows){
+  if(!Array.isArray(row)||row.length!==cols.length)throw Error('Registro incompleto. Se conserva la consulta anterior.');
+  const k=key(row);if(seen.has(k))throw Error('Hay identificadores repetidos en la consulta nueva. No se guardó.');seen.add(k);
+  const prior=map.get(k);
+  if(prior&&reportDate>=0&&row[reportDate]<prior[reportDate])throw Error('El reporte es anterior al último estado guardado.');
+  if(!prior)added++;else if(JSON.stringify(prior)===JSON.stringify(row))unchanged++;else updated++;
+  map.set(k,row.slice());
+ }
+ if(map.size>30000)throw Error('El consolidado supera el límite de registros. Se conserva la consulta anterior.');
+ return {document:{...incoming,rows:[...map.values()]},added,updated,unchanged,absent:map.size-seen.size};
+};
 /* Persistent annual consultation sources. No credentials are stored here. */
 (()=>{
  'use strict';
@@ -73,13 +97,22 @@
  async function save(source,cutoff,document){
   window.municipalBudget.assert(cutoff);
   const y=cutoff.slice(0,4),prior=cache.get(y+'|'+source);
+  if(prior&&cutoff<prior.cutoff)throw Error('La consulta es anterior a la última guardada.');
+  if((await all('pending')).some(e=>e.body.year===y&&e.body.source===source))throw Error('Esta fuente tiene una consulta pendiente. Recuperá Neon antes de volver a actualizarla.');
+  const merged=window.mergeAnnualDocument(source,prior?.payload,document);document=merged.document;
+  if(prior&&prior.cutoff===cutoff&&JSON.stringify(prior.payload.cols)===JSON.stringify(document.cols)&&JSON.stringify(prior.payload.rows)===JSON.stringify(document.rows)){
+   await read(y);
+   if(cache.get(y+'|'+source)?.revision!==prior.revision)throw Error('Otro dispositivo actualizó esta fuente. Consultá nuevamente SICOIN antes de guardar.');
+   status.textContent='Consulta comprobada sin cambios. No se creó otra copia.';return {stored:true,unchanged:true};
+  }
   const body={action:'documents-save',source,year:y,cutoff,document,revision:prior?.revision||'0',request_id:crypto.randomUUID()};
   await put('pending',{request_id:body.request_id,body});pendingRows=await all('pending');pendingCount=pendingRows.length;render();
   status.textContent='Consulta conservada en el dispositivo. Guardando en Neon…';
   if(queueFlight)await queueFlight;
   await flush();
   if(pendingCount)status.textContent='Hay consultas pendientes de Neon. Se conserva una copia para reintentar al recuperar conexión.';
-  else status.textContent='Consulta guardada en Neon y disponible en iPhone y iPad.';
+  else status.textContent='Actualizado en Neon · '+merged.added+' nuevos · '+merged.updated+' actualizados · '+merged.unchanged+' sin cambios.'+(merged.absent?' '+merged.absent+' registros no incluidos conservan su último estado conocido.':'');
+  return {stored:!pendingRows.some(e=>e.request_id===body.request_id),request_id:body.request_id};
  }
  const headers=['Expediente','Contrato','Contratista','Original Q','Vigente Q','Proyectos Q','Ajustado Q','Inicio','Finalización','Fase','Estado','Contrato original'];
  function normalize(index,cut,data){
@@ -96,7 +129,7 @@
  let receiver=window.receiveAnnual,wrapped;
  function wrap(fn){if(typeof fn!=='function')return fn;const f=async(index,cut,data)=>{
   if(cut.slice(0,4)!==year())return false;const ok=await fn(index,cut,data);if(!ok)return false;
-  try{await save(['orders-electronic','contracts','orders-ordinary'][index],cut,normalize(index,cut,data));return true}
+  try{const result=await save(['orders-electronic','contracts','orders-ordinary'][index],cut,normalize(index,cut,data));return result.stored}
   catch(e){status.textContent='No se pudo conservar la consulta. '+e.message;return false}
  };f.withFiles=true;return f}
  wrapped=wrap(receiver);
@@ -168,6 +201,7 @@
  const parent=document.querySelector('#gestionAnual .gaBody');if(!parent)return;
  const make=(tag,text='')=>{const element=document.createElement(tag);element.textContent=text;return element};
  const section=make('details'),heading=make('summary','Órdenes sin aprobar'),body=make('div');section.className='gaBox';section.append(heading,body);parent.prepend(section);
+ const refresh=make('button','Actualizar órdenes ahora');refresh.type='button';refresh.className='gaBlue';
  const download=make('a','Descargar órdenes desde SICOIN GL');
  download.href='https://sicoingl.minfin.gob.gt/presentacion/reportes/frmFrRepOrdenCompra.aspx?ID=00817827';download.target='_blank';download.rel='noopener';
  const help=make('p','En SICOIN GL, ingresá con tu sesión y elegí Dinámico de Orden de Compra, CONSOLIDADO y formato Excel. Importá aquí el archivo descargado. Se leerán todas las hojas y se separarán las órdenes por ejercicio.');
@@ -176,7 +210,16 @@
  const query=make('input');query.type='search';query.placeholder='Expediente, proveedor, NIT o descripción';query.setAttribute('aria-label',query.placeholder);
  const status=make('p');status.setAttribute('role','status');
  const summary=make('p'),rows=make('div'),save=make('button','Guardar órdenes del ejercicio en Neon'),exportButton=make('button','Exportar listado filtrado'),more=make('button','Ver más');save.hidden=true;
- body.append(download,help,input,status,save,state,query,summary,exportButton,rows,more);
+ body.append(refresh,download,help,input,status,save,state,query,summary,exportButton,rows,more);
+ refresh.onclick=async()=>{
+  if(refresh.disabled)return;refresh.disabled=true;
+  try{
+   if(!window.webkit?.messageHandlers?.municipal){status.textContent='Descargá el listado actualizado desde SICOIN GL e importalo aquí. Se actualizarán sus registros sin duplicarlos.';input.focus();return;}
+   await window.annualNeon.sync(true);
+   window.webkit.messageHandlers.municipal.postMessage({action:'purchaseOrders'});
+  }catch(e){status.textContent=e.message;refresh.disabled=false;}
+  finally{if(!window.webkit?.messageHandlers?.municipal)refresh.disabled=false;}
+ };
  let pending=null,currentReport=null,limit=20,epoch=0,filtered=[];
  const year=()=>window.municipalBudget.year();
  const show=()=>{
@@ -190,6 +233,7 @@
   for(const row of filtered.slice(0,limit)){
    const card=make('details');card.className='gaLine';
    card.append(make('summary','Exp. '+row.exp+' · '+money(row.cent)+' · '+row.fecha.split('-').reverse().join('/')),make('p',row.name||'Proveedor sin nombre en el reporte'),make('small','NIT '+row.nit+' · Etapa '+row.status+' · Recepción '+row.reception),make('p',row.detail));
+   if(row.reportDate<currentReport.reportDate)card.append(make('p','No incluida en la última consulta. Último estado conocido del '+row.reportDate.split('-').reverse().join('/')+'.'));
    const days=Math.floor((Date.parse(row.reportDate)-Date.parse(row.fecha))/86400000);
    card.append(make('small',days+' días desde la creación hasta la emisión del reporte'));rows.append(card);
   }
@@ -235,17 +279,18 @@
    window.municipalBudget.assert(cutoff);
    if(parsed.reportDate.slice(0,4)<selected)throw Error('El reporte es anterior al ejercicio.');
    currentReport={rows:selectedRows,reportDate:parsed.reportDate};limit=20;show();
-   await window.annualNeon.save('import-orders',cutoff,{name:'Dinámico de Orden de Compra R00817829',cols:columns,rows:selectedRows.map(row=>columns.map(column=>String(row[column]??'')))});
+   const receipt=await window.annualNeon.save('import-orders',cutoff,{name:'Dinámico de Orden de Compra R00817829',cols:columns,rows:selectedRows.map(row=>columns.map(column=>String(row[column]??'')))});
+   if(receipt?.stored===false)throw Error('Consulta conservada en este dispositivo, pendiente de confirmar en Neon.');
    status.textContent='Órdenes verificadas. Consultá el comprobante de guardado de Neon en esta pantalla.';return true;
   }catch(error){status.textContent=error.message;return false;}
  };
- window.finishPurchaseOrders=note=>{nativeDay=null;if(note)status.textContent=note;};
+ window.finishPurchaseOrders=note=>{nativeDay=null;refresh.disabled=false;if(note)status.textContent=note;};
  window.addEventListener('annual-documents',event=>{
   if(event.detail.year!==year()||pending)return;
   const saved=event.detail.documents.find(item=>item.source==='import-orders'&&item.payload.cols.includes('reportDate')&&item.payload.cols.includes('reception'));
   if(!saved){currentReport=null;show();return;}
   const values=saved.payload.rows.map(row=>Object.fromEntries(saved.payload.cols.map((column,index)=>[column,row[index]])));
-  currentReport={rows:values.map(row=>({...row,cent:Number(row.cent)})),reportDate:values[0]?.reportDate||saved.cutoff};show();
+  currentReport={rows:values.map(row=>({...row,cent:Number(row.cent)})),reportDate:values.reduce((latest,row)=>row.reportDate>latest?row.reportDate:latest,saved.cutoff)};show();
  });
  window.addEventListener('budget-year-change',()=>{epoch++;nativeDay=null;pending=null;currentReport=null;input.value='';save.hidden=true;status.textContent='';limit=20;show();});
  state.onchange=query.oninput=()=>{limit=20;show();};more.onclick=()=>{limit+=20;show();};
@@ -256,3 +301,4 @@
  };
  show();
 })();
+

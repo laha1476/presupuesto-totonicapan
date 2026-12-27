@@ -26,6 +26,7 @@ function device(idb=new IDBFactory()){
  let received=0;a.receiveAnnual=()=>{received++;return true};
  const rows=[['715','15-2026','Proveedor de prueba','1,000.00','1,000.00','0','0','01/01/2025','31/12/2026','EJECUCION','VIGENTE','']];
  assert.equal(await a.receiveAnnual(1,'2026-12-26',rows),true);assert.equal(received,1);assert.equal(saves,1);
+ await a.annualNeon.save('contracts','2026-12-26',{cols:server.get('2026|contracts').payload.cols,rows,name:'Contratos SICOIN GL'});assert.equal(saves,1);
  const b=device();await b.annualNeon.sync(true);
  assert.match(b.document.getElementById('gaResult').textContent,/Proveedor de prueba/);assert.match(b.document.getElementById('gaResult').textContent,/Cheque 42/);
  assert.match(b.document.getElementById('gaStats').textContent,/1 del listado/);
@@ -41,9 +42,9 @@ function device(idb=new IDBFactory()){
  offline=false;await reopened.annualNeon.sync(true);assert(server.has('2026|import-orders'));
  // A stale device may not replace a newer source. Its pending copy remains.
  await reopened.annualNeon.save('contracts','2026-12-26',{cols:server.get('2026|contracts').payload.cols,rows:[rows[0].map((v,i)=>i===2?'Actualizado':v)],name:'Contratos SICOIN GL'});
- await b.annualNeon.save('contracts','2026-12-26',{cols:server.get('2026|contracts').payload.cols,rows,name:'Contratos SICOIN GL'});
+ await assert.rejects(()=>b.annualNeon.save('contracts','2026-12-26',{cols:server.get('2026|contracts').payload.cols,rows,name:'Contratos SICOIN GL'}),/Otro dispositivo/);
  assert.equal(server.get('2026|contracts').payload.rows[0][2],'Actualizado');
- await b.annualNeon.sync(true);assert.match(b.document.body.textContent,/pendiente/);
+ await b.annualNeon.sync(true);assert.match(b.document.body.textContent,/Actualizado/);
  b.close();reopened.close();console.log('PASS: two devices, restart, offline queue, receipt loss, independent sources, contract-cheque crossing, concurrent conflict');
  const {validDocument,annualRoutes}=await import('./annual-routes.mjs');assert(validDocument(ord));assert(!validDocument({...ord,password:'no'}));assert(!validDocument({...ord,rows:[[{}]]}));
  const response=(data,status=200)=>({data,status});let queryCalls=0;const query=async()=>{queryCalls++;return []};
