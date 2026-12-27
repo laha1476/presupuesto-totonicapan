@@ -6158,13 +6158,34 @@ function compareAnnual(a,b){
  return mode.startsWith('date')?byDate()||byNumber():byNumber()||byDate();
 }
 function amount(c){return c.count&&Number.isSafeInteger(c.sum)?money(c.sum):'Sin subtotal'}
+function contractWorkDescriptions(c){
+ const found=new Map();
+ for(const r of c.lines){
+  if(c.doc?.exp&&String(r.exp)!==String(c.doc.exp))continue;
+  const text=String(r.detail||'').replace(/\s+/g,' ').trim();
+  const m=text.match(/\bPROYECTO(?:\s+DENOMINADO)?\s*:?\s+(.+?)(?=\s*(?:[.,;]\s*)?(?:SEG[ÚU]N\s+)?CONTRATO\b|$)/i);
+  if(!m)continue;
+  const name=m[1].replace(/[\s.,;:—-]+$/g,'').trim();
+  if(name.length<12||!/[a-záéíóúñ]/i.test(name))continue;
+  const k=norm(name);if(!found.has(k))found.set(k,{name,cheques:[]});
+  const entry=found.get(k);if(r.id&&!entry.cheques.includes(r.id))entry.cheques.push(r.id);
+ }
+ return [...found.values()];
+}
 function cardFor(c){
  const d=c.doc,card=node('details','');card.className='gaBox';
  const label=d?'Contrato '+d.id:c.id?'Referencia '+c.id:'Revisar cheque '+(c.lines[0]?.id||'s/n');
  card.append(node('summary',label+' · '+(d?money(d.cent):c.lines.length+' movimiento(s)')));
  const first=c.lines[0];
  card.append(node('small',(d?'Fecha del documento · ':'Último movimiento · ')+(date(d?.fecha||c.fecha)?day(d?.fecha||c.fecha):'Sin fecha')));
- card.append(node('strong',d?.obra||d?.detail||first?.obra||first?.name||first?.detail?.split('·').pop()||'Sin descripción'));
+ const described=contractWorkDescriptions(c);
+ if(d?.obra||first?.obra){card.append(node('strong','Obra · '+(d?.obra||first.obra)));}
+ else if(described.length){
+  card.append(node('small',described.length>1?'Descripciones de obra en los cheques · revisar variantes':'Obra descrita en los cheques'));
+  for(const work of described)card.append(node('strong',work.name),node('small','Fuente: cheque(s) '+work.cheques.join(', ')));
+  card.append(node('small','Código SMIP pendiente de verificar en SICOIN GL.'));
+ }else card.append(node('strong',d?.detail||'Obra pendiente de identificar'));
+ if(!d)card.append(node('div','Contratista · '+(first?.name||'Sin dato')));
  if(d){
   card.append(node('div','Contratista · '+(d.name||'Sin dato')),node('small',['Exp. '+(d.exp||'—'),day(d.fecha),d.status,d.nog?'NOG/NPG '+d.nog:''].filter(Boolean).join(' · ')));
   if(d.obra&&d.detail)card.append(node('div',d.detail));
@@ -6527,6 +6548,7 @@ el('Open').onclick=()=>{
 <script src="annual-neon.js?v=1"></script>
 </body>
 </html>
+
 
 
 
