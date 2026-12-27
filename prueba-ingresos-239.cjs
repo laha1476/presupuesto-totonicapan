@@ -7,7 +7,7 @@ let active=[],approved=true,prints=0,legacyDownloads=0,saved=0;
 const button=()=>({disabled:false,hidden:false});
 const ctx=vm.createContext({URL,URLSearchParams,Blob,Date:class extends Date{static ticks=0;static now(){return 1000000+(this.ticks+=50)}},Intl,JSON,Number,Set,Error,normal,sel:{selectedIndex:0},status:button(),help:button(),nav:button(),excel:button(),downloadButton:button(),generateButton:button(),fileButton:button(),sendFileButton:button(),exportListButton:button(),rangeBox:button(),reportLibrary:button(),saveAccountsButton:button(),selectedFile:null,
  rangeFrom:{value:'2026-01-01'},rangeTo:{value:'2026-12-22'},placePanel(){},verify(){},wait:()=>Promise.resolve(),confirm:()=>approved,
- currentDay:()=> '2026-12-22',toDMY:s=>s.split('-').reverse().join('/'),docs:()=>active,location:{origin:'https://sicoingl.minfin.gob.gt'},
+ fiscalYear:()=> '2026',currentDay:()=> '2026-12-22',toDMY:s=>s.split('-').reverse().join('/'),docs:()=>active,location:{origin:'https://sicoingl.minfin.gob.gt'},
  sessionStorage:{map:new Map(),getItem(k){return this.map.get(k)},setItem(k,v){this.map.set(k,v)}},
  originalDownload(){legacyDownloads++},setTimeout(){},document:{documentElement:{append(){}},createElement(){return {click(){saved++},remove(){}}}},
 });
@@ -296,3 +296,4 @@ function filters(rows){
  URL.createObjectURL=create;URL.revokeObjectURL=revoke;
  console.log('PASS: all 8 button profiles; 8 exact route/ID matches; native Excel controls; preparation never prints; date/format/report guards; income filter verification; cancelled downloads; paginated CSV includes zeros/negatives and escapes formulas.');
 })().catch(e=>{console.error(e);process.exitCode=1});
+

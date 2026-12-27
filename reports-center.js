@@ -340,7 +340,7 @@ function mount(){
   helperVersion=' '+found[1];box.querySelectorAll('[data-helper-version]').forEach(e=>{e.textContent=helperVersion});
  }).catch(()=>{});
  const $=id=>document.getElementById('rp'+id);let report=null,page=0,reading=0,dirty=false,expensePreview=null;
- const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());$('Date').value=today();$('From').value=today().slice(0,4)+'-01-01';
+ const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());$('Date').value=window.municipalBudget?.end()||today();$('From').value=(window.municipalBudget?.year()||today().slice(0,4))+'-01-01';
  const message=(s,error=false)=>{$('Message').textContent=s;$('Message').classList.toggle('rp-error',error);};
  function meta(){if(report){report.type=$('Type').value;report.date=$('Date').value;report.confirmed=$('Confirm').checked;}}
  function render(){
@@ -405,14 +405,14 @@ function mount(){
     $('From').value=iso(check.periods[0].from);
     $('Date').value=iso(check.periods[0].to);
    }
-   display({type,name:file.name,date:$('Date').value,confirmed:false,source:'manual-file',sheets,check});message('Archivo leído. Revisá encabezados, fechas y filas antes de confirmar.');return true;
+   window.municipalBudget?.assert($('From').value,$('Date').value);display({type,name:file.name,date:$('Date').value,confirmed:false,source:'manual-file',sheets,check});message('Archivo leído. Revisá encabezados, fechas y filas antes de confirmar.');return true;
   }catch(e){if(token===reading){report=null;dirty=false;render();message(e.message+' No se cargó ni se guardó el archivo.',true);}}
  }
  $('File').onchange=()=>{disconnect();return loadFile($('File').files[0]);};
  let pendingCloud=null,cloudBusy=false;
  async function saveCloud(){
   if(!pendingCloud||cloudBusy)return false;
-  const saving=pendingCloud,activeReport=report;
+  const saving=pendingCloud,activeReport=report;try{window.municipalBudget?.assert(saving.document.from||saving.document.date,saving.document.date)}catch(e){message(e.message,true);return false;}
   cloudBusy=true;$('CloudRetry').hidden=true;$('Progress').textContent='Reporte recibido. Guardando y comprobando en Neon…';
   try{
    if(!saving.archiveId){const r=await window.reportsRequest('save',{requestId:saving.requestId,document:saving.document});if(r.stored!==true||!r.id)throw Error('Neon no confirmó el guardado.');saving.archiveId=r.id;}
@@ -445,8 +445,8 @@ function mount(){
   finally { render(); }
  };
 
- $('CloudRefresh').onclick=async()=>{try{const r=await window.reportsRequest('list');$('CloudHistory').innerHTML='<option value="">Seleccionar reporte guardado</option>'+r.reports.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.type+' · '+x.date)+'</option>').join('');message('Lista recuperada de Neon.');}catch(e){message(e.message,true)}};
- $('CloudLoad').onclick=async()=>{const id=$('CloudHistory').value;if(!id)return;disconnect();const task=++reading;try{const r=await window.reportsRequest('get',{id});if(task!==reading)return;if(!r.consultation)throw Error('No se encontró el reporte.');const next={...r.consultation.document,cloudSaved:true,cloudId:id,budgetSynced:false};next.check=inspect(next.sheets,next.type,{from:next.from,to:next.date});display(next);message('Consulta recuperada de Neon.');
+ $('CloudRefresh').onclick=async()=>{try{const r=await window.reportsRequest('list');$('CloudHistory').innerHTML='<option value="">Seleccionar reporte guardado</option>'+r.reports.filter(x=>!window.municipalBudget||x.date.slice(0,4)===window.municipalBudget.year()).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.type+' · '+x.date)+'</option>').join('');message('Lista recuperada de Neon.');}catch(e){message(e.message,true)}};
+ $('CloudLoad').onclick=async()=>{const id=$('CloudHistory').value;if(!id)return;disconnect();const task=++reading;try{const r=await window.reportsRequest('get',{id});if(task!==reading)return;if(!r.consultation)throw Error('No se encontró el reporte.');const next={...r.consultation.document,cloudSaved:true,cloudId:id,budgetSynced:false};window.municipalBudget?.assert(next.from||next.date,next.date);next.check=inspect(next.sheets,next.type,{from:next.from,to:next.date});display(next);message('Consulta recuperada de Neon.');
    if(next.type==='Egresos'&&next.source==='sicoin-session'&&next.confirmed===true&&next.municipality==='12100801'&&
       next.from===next.date.slice(0,4)+'-01-01'&&next.check.entity&&!next.check.warnings.length&&
       window.isNewExpenseDate?.(next.date)&&!pendingCloud&&!cloudBusy&&typeof window.syncEgresosBudget==='function'){
@@ -454,12 +454,13 @@ function mount(){
      await saveCloud();
    }}catch(e){message(e.message,true)}};
  let connection=null,launch=0;
+ window.addEventListener('budget-year-change',()=>{disconnect();reading++;report=null;expensePreview=null;pendingCloud=null;dirty=false;page=0;$('Date').value=window.municipalBudget.end();$('From').value=window.municipalBudget.year()+'-01-01';$('CloudHistory').replaceChildren();$('Confirm').checked=false;render();message('Presupuesto '+window.municipalBudget.year()+' · Seleccioná un reporte de este ejercicio.');});
  function disconnect(){launch++;if(connection){clearInterval(connection.timer);clearTimeout(connection.timeout);window.removeEventListener('message',connection.listener);connection=null;}$('Update').disabled=false;}
  $('Update').onclick=async()=>{
   if(pendingCloud||cloudBusy){message('Hay un reporte recibido pendiente de guardar. Tocá Completar guardado pendiente.',true);return;}
   disconnect();const attempt=launch;
   const type=$('Type').value,to=$('Date').value,from=['CODEDE','Pendientes'].includes(type)?to:$('From').value;
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(to)||!Number.isFinite(Date.parse(to))||new Date(to).toISOString().slice(0,10)!==to||to>today()||to.slice(0,4)!==today().slice(0,4)){message('Elegí una fecha válida del ejercicio actual.',true);return;}
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(to)||!Number.isFinite(Date.parse(to))||new Date(to).toISOString().slice(0,10)!==to||to>today()||to.slice(0,4)!==(window.municipalBudget?.year()||today().slice(0,4))){message('Elegí una fecha válida del ejercicio seleccionado.',true);return;}
   if(['CODEDE','Pendientes'].includes(type)&&to!==today()){message('Esta consulta muestra el estado actual. Seleccioná la fecha de hoy.',true);return;}
   if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!Number.isFinite(Date.parse(from))||new Date(from).toISOString().slice(0,10)!==from||from>to||from.slice(0,4)!==to.slice(0,4)){message('Revisá la fecha inicial.',true);return;}
   const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
@@ -522,3 +523,4 @@ function mount(){
 }
 return {TYPES,norm,columns,normalizeSheets,inspect,filtered,incomeLayout,expenseLayout,buildPDF,mount};
 });
+

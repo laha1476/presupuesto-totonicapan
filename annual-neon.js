@@ -5,8 +5,8 @@
  const names={contracts:'Contratos','orders-electronic':'Órdenes electrónicas','orders-ordinary':'Órdenes ordinarias','import-contracts':'Contratos importados','import-orders':'Órdenes importadas'};
  const norm=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().toUpperCase();
  const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
- if(!el('Date').value)el('Date').value=today();
- const year=()=>String(el('Date').value||today()).slice(0,4);
+ if(!el('Date').value)el('Date').value=window.municipalBudget.end();
+ const year=()=>window.municipalBudget.year();
  const make=(tag,text='')=>{const n=document.createElement(tag);n.textContent=text;return n};
  const area=make('section'),status=make('div'),list=make('div'),retry=make('button','Recuperar consultas guardadas');
  area.className='gaBox';status.setAttribute('role','status');root.after(area);area.append(status,retry,list);
@@ -37,7 +37,7 @@
  async function read(y){
   const result=await window.annualRequest({action:'documents-read',year:y});
   if(!Array.isArray(result.documents))throw Error('Neon no devolvió los listados.');
-  for(const d of result.documents){if(!names[d.source]||!d.payload||!Array.isArray(d.payload.rows)||!Array.isArray(d.payload.cols))throw Error('Listado recibido inválido.');d.key=y+'|'+d.source;cache.set(d.key,d);try{await put('sources',d)}catch{}}
+  for(const d of result.documents){if(String(d.year)!==y||String(d.cutoff).slice(0,4)!==y)throw Error('Neon devolvió un ejercicio distinto.');if(!names[d.source]||!d.payload||!Array.isArray(d.payload.rows)||!Array.isArray(d.payload.cols))throw Error('Listado recibido inválido.');d.key=y+'|'+d.source;cache.set(d.key,d);try{await put('sources',d)}catch{}}
   notify(y);return result;
  }
  async function flush(){
@@ -64,13 +64,14 @@
     await read(y);
     const bank=await window.readAnnualChecks(y);
     window.dispatchEvent(new CustomEvent('annual-checks',{detail:{year:y,data:bank}}));
-    const pending=await flush();last.set(y,Date.now());
+    const pending=await flush();last.set(y,Date.now());if(y!==year())return;
     if(!pending)status.textContent=documents(y).length?'Consultas recuperadas de Neon. Las fechas de corte indican hasta dónde llega cada fuente.':'Neon aún no tiene listados de contratos u órdenes guardados. Los cheques disponibles ya se recuperaron.';
     else status.textContent=pending+' consulta(s) pendiente(s) de guardado. Se conservan en este dispositivo; revisá cualquier conflicto antes de sustituir una consulta.';
-   }catch(e){status.textContent='No se pudo actualizar desde Neon. Se conserva la última copia disponible. '+e.message}
+   }catch(e){if(y!==year())return;status.textContent='No se pudo actualizar desde Neon. Se conserva la última copia disponible. '+e.message}
   })();flight.set(y,task);try{return await task}finally{flight.delete(y)}
  }
  async function save(source,cutoff,document){
+  window.municipalBudget.assert(cutoff);
   const y=cutoff.slice(0,4),prior=cache.get(y+'|'+source);
   const body={action:'documents-save',source,year:y,cutoff,document,revision:prior?.revision||'0',request_id:crypto.randomUUID()};
   await put('pending',{request_id:body.request_id,body});pendingRows=await all('pending');pendingCount=pendingRows.length;render();
@@ -94,16 +95,18 @@
  // The native script is installed after document parsing. Capture its receiver once.
  let receiver=window.receiveAnnual,wrapped;
  function wrap(fn){if(typeof fn!=='function')return fn;const f=async(index,cut,data)=>{
-  const ok=await fn(index,cut,data);if(!ok)return false;
+  if(cut.slice(0,4)!==year())return false;const ok=await fn(index,cut,data);if(!ok)return false;
   try{await save(['orders-electronic','contracts','orders-ordinary'][index],cut,normalize(index,cut,data));return true}
   catch(e){status.textContent='No se pudo conservar la consulta. '+e.message;return false}
  };f.withFiles=true;return f}
  wrapped=wrap(receiver);
  Object.defineProperty(window,'receiveAnnual',{configurable:true,get:()=>wrapped,set:fn=>{receiver=fn;wrapped=wrap(fn)}});
  window.annualNeon={save,sync,normalize};
+ window.addEventListener('budget-year-change',()=>{el('Date').value=window.municipalBudget.end();status.textContent='Presupuesto '+year();render();sync()});
  retry.onclick=()=>sync(true);
  el('Open').addEventListener('click',()=>sync());el('Date').addEventListener('change',()=>sync(true));
  window.addEventListener('focus',()=>sync());window.addEventListener('online',()=>sync(true));
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
  setTimeout(()=>sync(),0);
 })();
+

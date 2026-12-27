@@ -1,6 +1,20 @@
 <!DOCTYPE html>
 <html lang="es-GT">
 <head>
+<script>(()=>{
+'use strict';
+const valid=y=>/^20\d{2}$/.test(String(y));
+const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
+let selected='2026';try{const s=localStorage.getItem('budget_year');if(valid(s))selected=s}catch{}
+const year=()=>selected;
+const end=()=>selected===today().slice(0,4)?today():selected+'-12-31';
+function assert(a,b=a){if(!/^20\d{2}-\d{2}-\d{2}$/.test(a||'')||!/^20\d{2}-\d{2}-\d{2}$/.test(b||'')||a.slice(0,4)!==selected||b.slice(0,4)!==selected||a>b||b>today())throw Error('El reporte no corresponde al presupuesto '+selected+' o tiene fechas futuras.');}
+function notify(){window.webkit?.messageHandlers?.municipal?.postMessage({action:'budgetYear',year:selected});}
+function select(y){if(!valid(y))throw Error('Ejercicio inválido');selected=String(y);try{localStorage.setItem('budget_year',selected)}catch{}notify();window.dispatchEvent(new CustomEvent('budget-year-change',{detail:{year:selected}}));}
+window.municipalBudget={year,end,today,assert,select};
+window.addEventListener('DOMContentLoaded',notify);
+window.addEventListener('storage',e=>{if(e.key==='budget_year'&&valid(e.newValue)&&e.newValue!==selected)select(e.newValue)});
+})();</script>
 <meta charset="UTF-8">
 <meta name="referrer" content="no-referrer">
 <script>
@@ -43,6 +57,7 @@ function fin(v){d.remove();delete requestsByPurpose[purpose];if(v)sessionStorage
 var f=d.firstChild,i=f.querySelector('input');if(purpose==='codede')f.querySelector('b').textContent='Clave de Cuentas y CODEDE';f.onsubmit=function(e){e.preventDefault();if(i.value)fin(i.value)};f.querySelector('button').onclick=function(){fin(null)};
 document.body.appendChild(d);i.focus()});return requestsByPurpose[purpose]}
 P.then=function(ok,ko){var q=this.q,h={'Content-Type':'application/json'};
+if(q.op!=='select'){try{for(const r of (Array.isArray(q.rows)?q.rows:q.rows?[q.rows]:[]))if(r.period_end)window.municipalBudget.assert(r.period_start||r.period_end,r.period_end)}catch(e){return Promise.resolve({error:{message:e.message}}).then(ok,ko)}}
 const useDevice=municipalBridge&&q.op!=='select';
 return (useDevice||q.op==='select'?Promise.resolve(''):clave()).then(function(c){if(!useDevice&&q.op!=='select'){if(!c)return{error:{cancelled:true,message:'Se necesita la clave para hacer cambios.'}};q.clave=c}
 return (useDevice?municipalPost('q',q):fetch(API+'/q',{method:'POST',headers:h,body:JSON.stringify(q),signal:AbortSignal.timeout(60000)})).then(async function(r){
@@ -731,7 +746,7 @@ input[type="search"],#searchBox{padding-right:42px !important;}
 <div class="main">
 <div class="topbar"><div class="topbar-in">
   <button class="menu-btn" id="menuBtn" type="button" aria-label="Abrir menú">☰</button>
-  <div class="topbar-title"><h2 id="topTitle">Resumen por programa</h2><p>Corte mostrado <b id="metaPeriod">—</b><span id="metaBadge"></span></p></div>
+  <div class="topbar-title"><button type="button" id="budgetActiveYear">Presupuesto 2026</button><h2 id="topTitle">Resumen por programa</h2><p>Corte mostrado <b id="metaPeriod">—</b><span id="metaBadge"></span></p></div>
   <div class="meet-nav" id="meetNav"></div>
   <div class="top-actions"><button class="tb-btn" id="btnXlsxExport" type="button" title="Descargar Excel del corte mostrado">⬇ Excel</button><button class="tb-btn" id="btnPdfExec" type="button" title="Descargar PDF ejecutivo del corte mostrado">⬇ PDF</button></div>
 </div></div>
@@ -839,7 +854,7 @@ M.textContent=!safariOK?'Safari requiere fechas del ejercicio actual.':a.endsWit
 T.value='Usa el navegador remoto para '+(a.endsWith('-01-01')?'actualizar':'revisar sin guardar')+' el presupuesto de la Municipalidad de Totonicapán (12100801), del '+date(a)+' al '+date(b)+'. Abre https://sicoingl.minfin.gob.gt/presentacion/login/frmLoginNuevo.aspx o reutiliza mi sesión activa. Si hace falta, dame el control para ingresar mis claves en el sitio. Nunca las pidas en el chat. En Gobiernos locales → Ejecución → Egresos → Reportes selecciona Ejecución de Egresos Consolidado del Ejercicio. Ajusta ejercicio '+a.slice(0,4)+', fechas, todos los filtros en Todos y Excel. Imprime una vez. Verifica título, municipio, período y los 11 importes al centavo con https://laha1476.github.io/presupuesto-totonicapan/control-egresos.html . '+(a.endsWith('-01-01')?'Si coincide todo, entra en https://laha1476.github.io/presupuesto-totonicapan/ → Cargar información → Carga rápida. Si el corte ya existe no lo reemplaces, avísame. Si es nuevo, guarda solo ese XLS e indica carga asistida. Si solicita clave de edición, dame el control. Verifica el nuevo corte tras volver a abrir el tablero.':'Solo informa el resultado, no modifiques el tablero.')+' Ante diferencias no guardes. Responde brevemente.';
 L.href='https://chatgpt.com/?q='+encodeURIComponent(T.value)
 }
-el('Start').onclick=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Guatemala',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(o=>[o.type,o.value]));A.max=B.max=B.value=p.year+'-'+p.month+'-'+p.day;A.value=p.year+'-01-01';el('Details').open=false;prepare();D.showModal()};
+el('Start').onclick=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Guatemala',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(o=>[o.type,o.value]));A.max=B.max=B.value=window.municipalBudget.end();A.value=window.municipalBudget.year()+'-01-01';el('Details').open=false;prepare();D.showModal()};
 A.oninput=B.oninput=prepare;el('Close').onclick=()=>D.close();
 C.onclick=async()=>{try{await navigator.clipboard.writeText(T.value);M.textContent='Solicitud copiada. Pégala en tu conversación de ChatGPT y envíala.'}catch{el('Details').open=true;T.focus();T.select();M.textContent='Copia el texto seleccionado y envíalo en tu chat.'}};
 L.onclick=()=>{M.textContent='Si el chat abre vacío, copiá la solicitud en Otras opciones de ChatGPT.'};
@@ -2200,23 +2215,23 @@ el('Read').onclick=()=>location.reload();
   /* ---- Ejercicio fiscal: cada corte pertenece al año de su fecha final ---- */
   function applyYear(all){
     state.allSnaps = all;
-    var years = {}; all.forEach(function(x){ years[x.periodEnd.slice(0,4)] = 1; });
+    var years = {'2026':1,'2027':1}; all.forEach(function(x){ years[x.periodEnd.slice(0,4)] = 1; });
     state.years = Object.keys(years).sort();
     var y = null; try{ y = localStorage.getItem('budget_year'); }catch(e){}
-    if(!y || !years[y]) y = state.years.length ? state.years[state.years.length-1] : null;
+    if(!y || !years[y]) y = '2026';
     state.year = y;
     return all.filter(function(x){ return x.periodEnd.slice(0,4)===y; });
   }
   function setYearFor(periodEnd){
-    var y = String(periodEnd||'').slice(0,4); if(!y) return;
+    window.municipalBudget.assert(periodEnd); var y = String(periodEnd).slice(0,4);
     try{ localStorage.setItem('budget_year', y); }catch(e){}
   }
   function renderYearSelect(){
     var sel = document.getElementById('yearSelect'); if(!sel) return;
     var yrs = (state.years||[]).slice().reverse();
-    sel.innerHTML = yrs.map(function(y){ var n=(state.allSnaps||[]).filter(function(x){return x.periodEnd.slice(0,4)===y;}).length; return '<option value="'+y+'">'+y+' · '+n+(n===1?' corte':' cortes')+'</option>'; }).join('');
+    sel.innerHTML = yrs.map(function(y){ var n=(state.allSnaps||[]).filter(function(x){return x.periodEnd.slice(0,4)===y;}).length; return '<option value="'+y+'">'+'Presupuesto '+y+' · '+(n?n+(n===1?' corte':' cortes'):'sin datos')+'</option>'; }).join('');
     if(state.year) sel.value = state.year;
-    sel.disabled = yrs.length<2;
+    sel.disabled = false; var badge=document.getElementById('budgetActiveYear');if(badge)badge.textContent='Presupuesto '+state.year;
     var c = document.getElementById('metaCount'); if(c && c.parentNode && state.year) c.parentNode.lastChild.textContent = ' cortes registrados en '+state.year;
   }
   function snapsFromRows(rowsArr){
@@ -2326,7 +2341,7 @@ el('Read').onclick=()=>location.reload();
       },rows=>{
         if(!initial)return;
         state.snapshots=applyYear(snapsFromRows(structuredClone(rows)));
-        state.selectedPeriod=state.snapshots[0].periodEnd;
+        state.selectedPeriod=state.snapshots[0]?.periodEnd||null;
         document.getElementById('metaPeriod').textContent=fmtDate(state.selectedPeriod);safe(renderHero,'resumen inicial');
         setConfigBanner('Último corte disponible. Cargando el historial para comparar…');
       });
@@ -2405,6 +2420,7 @@ el('Read').onclick=()=>location.reload();
   async function saveSnapshot(periodEnd, periodStart, rows, statusElId, metaRec){
     var statusEl = document.getElementById(statusElId);
     try{
+      window.municipalBudget.assert(periodStart,periodEnd);
       if(!neonClient) throw new Error('No hay conexión con Neon.');
       var t0=Date.now(); __saving++; __mySaved[periodEnd]=Date.now();
       progBar(statusEl,'Guardando el corte del '+fmtDate(periodEnd)+'… no cierres la página.',3);
@@ -3098,6 +3114,7 @@ el('Read').onclick=()=>location.reload();
   /* ---- Hero ---- */
   function renderHero(){
     var s=currentSnapshot(), p=prevSnapshot(), t=totals(s), tp=p?totals(p):null;
+    if(!s){for(const id of ['sealPct','statVigente','statDevengado','statPagado','statPorPagar','statSaldo','statObrasPend','statMontoPend','dVigente','dDevengado','dPagado','dPorPagar','dSaldo'])document.getElementById(id).textContent='—';document.getElementById('sealArc').style.strokeDashoffset=2*Math.PI*80;return;}
     var pct=t.vigente?(t.devengado/t.vigente*100):0;
     document.getElementById('sealPct').textContent=fmtPct(pct);
     var tr=tier(pct/100), circ=2*Math.PI*80, arc=document.getElementById('sealArc');
@@ -3808,6 +3825,7 @@ el('Read').onclick=()=>location.reload();
 
   /* ---- Guardado seguro: nunca se pierde el corte anterior si algo falla ---- */
   async function replaceSnapshotSafely(periodEnd, rows, onProgress){
+    window.municipalBudget.assert(periodEnd);if(rows.some(r=>r.period_end!==periodEnd))throw Error('El corte contiene fechas diferentes.');
     var old=await neonClient.from(TABLE).select('id').eq('period_end',periodEnd).range(0,9999);
     if(!old.error){
       // 1) Se inserta TODO el corte nuevo en una sola operación (atómica). Si falla, el anterior sigue intacto.
@@ -4858,13 +4876,21 @@ el('Read').onclick=()=>location.reload();
       chip.classList.add('active'); state.filter = chip.dataset.filter; renderTree();
     });
   });
+  const picker=document.createElement('dialog');picker.id='budgetPicker';picker.style.cssText='border:0;border-radius:18px;padding:24px;max-width:420px;width:85vw;color:#18283e';
+  picker.innerHTML='<h2>Elegí el presupuesto</h2><p>Cada ejercicio conserva sus propios reportes. Un año sin cortes aparece sin datos.</p><label>Ejercicio <select id="budgetChoice"><option value="2026">Presupuesto 2026</option><option value="2027">Presupuesto 2027</option></select></label><button id="budgetContinue">Abrir presupuesto</button>';
+  document.body.append(picker);
+  function showBudgetPicker(){document.getElementById('budgetChoice').value=window.municipalBudget.year();picker.showModal()}
+  document.getElementById('budgetActiveYear').onclick=showBudgetPicker;
+  document.getElementById('budgetContinue').onclick=()=>{const y=document.getElementById('budgetChoice').value;picker.close();window.municipalBudget.select(y)};
+  window.addEventListener('budget-year-change',e=>{const sel=document.getElementById('yearSelect');if(![...sel.options].some(o=>o.value===e.detail.year))sel.add(new Option(e.detail.year,e.detail.year));sel.value=e.detail.year;sel.dispatchEvent(new Event('change'))});
+  showBudgetPicker();
   document.getElementById('yearSelect').addEventListener('change', function(e){
-    var y = e.target.value; try{ localStorage.setItem('budget_year', y); }catch(x){}
+    var y = e.target.value;if(window.municipalBudget.year()!==y){window.municipalBudget.select(y);return;} document.querySelectorAll('dialog[open]').forEach(d=>d.close()); try{ localStorage.setItem('budget_year', y); }catch(x){}
     state.snapshots = (state.allSnaps||[]).filter(function(x){ return x.periodEnd.slice(0,4)===y; });
     state.year = y; state.selectedPeriod = state.snapshots.length ? state.snapshots[state.snapshots.length-1].periodEnd : null;
     try{ V4.cmpA=null; V4.cmpB=null; V4.cmpQ=''; }catch(x){}
     render(); window.scrollTo({top:0});
-    flashSyncBanner('Ahora estás viendo el ejercicio fiscal '+y+'.');
+    flashSyncBanner('Presupuesto '+y+(state.snapshots.length?' · '+state.snapshots.length+' cortes.':' · Sin datos cargados.'));
   });
   document.getElementById('periodSelect').addEventListener('change', function(e){ state.selectedPeriod = e.target.value; render(); });
 
@@ -5570,7 +5596,7 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
   }
   async function syncExpenseReport(report){
     if(report.type!=='Egresos')throw Error('Solo Egresos consolidado actualiza el presupuesto.');
-    const from=report.from,to=report.date;
+    const from=report.from,to=report.date;window.municipalBudget.assert(from,to);
     const validDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
     if(!validDate(from)||!validDate(to)||!from.endsWith('-01-01')||from>to||from.slice(0,4)!==to.slice(0,4))throw Error('El presupuesto requiere un corte acumulado desde el 1 de enero. El reporte queda conservado.');
     if(!neonClient)throw Error('No hay conexión con el presupuesto.');
@@ -5948,7 +5974,7 @@ function home(){
  reset();$('Title').textContent='Centro de consultas SICOIN GL';$('Home').hidden=false;$('Detail').hidden=true;log();dialog.scrollTop=0
 }
 function choose(i,r={}){
- reset();n=i;const now=today();$('Home').hidden=true;$('Detail').hidden=false;$('Title').textContent=reports[i][0];
+ reset();n=i;const now=window.municipalBudget.end();$('Home').hidden=true;$('Detail').hidden=false;$('Title').textContent=reports[i][0];
  $('Info').textContent=['Consultá el consolidado sin guardar. Para registrar un corte usá Actualizar egresos.','El filtro se aplica a CLASE. Por defecto incluye hasta la clase 15.','Consulta de hoy, solo lectura. Incluye el detalle de expedientes, funcionamiento e inversión.','Elegí un reporte y el período de consulta.','Saldos al momento de la consulta. Un saldo en cero no confirma que se haya recibido el desembolso.'][i];
  $('Dates').hidden=i===2||i===4;$('KindBox').hidden=i!==3;$('LimitBox').hidden=i!==1;$('Update').hidden=i!==0;
  $('A').max=$('B').max=now;$('A').value=r.a||now.slice(0,4)+'-01-01';$('B').value=r.b||now;$('Limit').value=r.l||'15';
@@ -5969,7 +5995,7 @@ function prepare(){
  (['Modificaciones Presupuestarias','Modificaciones Presupuestarias','Ingresos','Egresos'][$('Kind').selectedIndex])+' → Reportes → '+$('Kind').value+'.',
  'Tesorería → Administración de cuentas → Cuenta única del tesoro → Sel → Escriturales. Recorre todas las páginas una vez. Muestra saldos CODEDE por proyecto completo y programa ordinario o extraordinario con año. Separa positivos, ceros y negativos, totaliza e indica fecha. Cruza con control de desembolsos si está disponible. No infieras pagos por saldo cero. Muestra primero el resumen.'
  ][n];
- const prompt='Usa el navegador remoto en SICOIN GL para Municipalidad de Totonicapán (12100801). Reutiliza mi sesión o abre https://sicoingl.minfin.gob.gt/presentacion/login/frmLoginNuevo.aspx y dame el control para ingresar, sin pedir claves en el chat. Solo consulta, sin aprobar, guardar cortes ni modificar datos. '+($('Dates').hidden?'Estado actual, ejercicio '+today().slice(0,4)+'. ':'Ejercicio '+a.slice(0,4)+', del '+date(a)+' al '+date(b)+'. ')+(n===4?'':'Gobiernos locales → Ejecución → ')+instruction+' '+(f==='Vista previa'?'Solo muestra el resultado.':'Entrega un archivo descargable en '+f+'. Si no hay ese formato oficial, identifica cualquier informe derivado y conserva el original. Imprime solo una vez por reporte necesario.')+' Comprueba título, entidad y período o fecha de consulta. Ante diferencias detente y avísame.';
+ const prompt='Usa el navegador remoto en SICOIN GL para Municipalidad de Totonicapán (12100801). Reutiliza mi sesión o abre https://sicoingl.minfin.gob.gt/presentacion/login/frmLoginNuevo.aspx y dame el control para ingresar, sin pedir claves en el chat. Solo consulta, sin aprobar, guardar cortes ni modificar datos. '+($('Dates').hidden?'Estado del ejercicio '+window.municipalBudget.year()+'. ':'Ejercicio '+a.slice(0,4)+', del '+date(a)+' al '+date(b)+'. ')+(n===4?'':'Gobiernos locales → Ejecución → ')+instruction+' '+(f==='Vista previa'?'Solo muestra el resultado.':'Entrega un archivo descargable en '+f+'. Si no hay ese formato oficial, identifica cualquier informe derivado y conserva el original. Imprime solo una vez por reporte necesario.')+' Comprueba título, entidad y período o fecha de consulta. Ante diferencias detente y avísame.';
  $('Text').value=prompt;$('Ask').href='https://chatgpt.com/?q='+encodeURIComponent(prompt)
 }
 reports.forEach(([name,desc,path,ink,tint],i)=>{
@@ -6020,7 +6046,7 @@ $('File').onchange=async()=>{
 })();
 </script>
 <script src="accounts-neon.js?v=1.2.0"></script>
-<script src="reports-center.js?v=egresos-reanudar-1"></script>
+<script src="reports-center.js?v=fiscal-2027-1"></script>
 <style>
 #gestionAnual{padding:0;width:min(970px,97vw);height:92dvh;max-height:95dvh;border:0;border-radius:16px;color:#17283f;background:#f8f7f2;font:16px/1.45 system-ui;text-align:left}
 #gestionAnual::backdrop{background:#0b192cb0}
@@ -6103,7 +6129,7 @@ const msg=s=>el('Msg').textContent=s;
 const node=(tag,s)=>{const x=document.createElement(tag);x.textContent=s;return x};
 let book,grid,pending,page=0,view=[],fileEpoch=0;
 const checks=new Map(),records=new Map();
-function valid(){return !!date(end())&&end()<=today()&&end()>='2000-01-01'}
+function valid(){return !!date(end())&&end()<=today()&&end().slice(0,4)===window.municipalBudget.year()}
 const extras=[
  ['inicio','Inicio',/^FECHA (DE )?INICIO$|^INICIO$/,'date'],
  ['vence','Vencimiento',/^(FECHA (DE )?)?(FIN|FINALIZACION|TERMINACION|VENCIMIENTO)$/,'date'],
@@ -6523,6 +6549,7 @@ async function queryBank(all){
 };
 el('Type').onchange=()=>{resetFile();el('Cards').hidden=el('Cards').disabled=!kind();el('Hint').hidden=!kind();el('Source').selectedIndex=kind()?2:0;el('Find').value='';msg('');refresh()};
 el('Date').onchange=()=>{invalidate();msg('');refresh()};
+window.addEventListener('budget-year-change',()=>{resetFile();filesByExp.clear();el('Date').value=window.municipalBudget.end();el('Date').dispatchEvent(new Event('change'));el('Find').value='';refresh()});
 el('Sort').onchange=refresh;
 el('Source').onchange=()=>{el('Find').value='';refresh()};
 el('Find').oninput=refresh;
@@ -6539,15 +6566,16 @@ el('Export').onclick=()=>{
 el('Close').onclick=()=>dialog.close();
 el('Open').onclick=()=>{
  document.body.classList.remove('nav-open');
- el('Date').max=today();if(!el('Date').value)el('Date').value=today();
+ el('Date').min=window.municipalBudget.year()+'-01-01';el('Date').max=window.municipalBudget.end();if(!el('Date').value||el('Date').value.slice(0,4)!==window.municipalBudget.year())el('Date').value=window.municipalBudget.end();
  dialog.showModal();refresh();
 };
 })();
 </script>
 
-<script src="annual-neon.js?v=1"></script>
+<script src="annual-neon.js?v=fiscal-2027-1"></script>
 </body>
 </html>
+
 
 
 

@@ -1,4 +1,18 @@
 <!doctype html><html lang="es-GT"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cheques y obras · Totonicapán</title>
+<script>(()=>{
+'use strict';
+const valid=y=>/^20\d{2}$/.test(String(y));
+const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
+let selected='2026';try{const s=localStorage.getItem('budget_year');if(valid(s))selected=s}catch{}
+const year=()=>selected;
+const end=()=>selected===today().slice(0,4)?today():selected+'-12-31';
+function assert(a,b=a){if(!/^20\d{2}-\d{2}-\d{2}$/.test(a||'')||!/^20\d{2}-\d{2}-\d{2}$/.test(b||'')||a.slice(0,4)!==selected||b.slice(0,4)!==selected||a>b||b>today())throw Error('El reporte no corresponde al presupuesto '+selected+' o tiene fechas futuras.');}
+function notify(){window.webkit?.messageHandlers?.municipal?.postMessage({action:'budgetYear',year:selected});}
+function select(y){if(!valid(y))throw Error('Ejercicio inválido');selected=String(y);try{localStorage.setItem('budget_year',selected)}catch{}notify();window.dispatchEvent(new CustomEvent('budget-year-change',{detail:{year:selected}}));}
+window.municipalBudget={year,end,today,assert,select};
+window.addEventListener('DOMContentLoaded',notify);
+window.addEventListener('storage',e=>{if(e.key==='budget_year'&&valid(e.newValue)&&e.newValue!==selected)select(e.newValue)});
+})();</script>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f0f3f7;color:#162e46;font:16px/1.45 system-ui}main,header div{max-width:1250px;margin:auto;padding:20px}header{background:#122f50;color:white;border-bottom:4px solid #e2b85f}h1{font: bold 32px Georgia;margin:8px 0}header a{color:#fff}small{font-size:13px}section,details{background:white;border:1px solid #d7dfe6;border-radius:14px;padding:16px;margin-bottom:14px}summary,h2{font-size:18px;font-weight:700;cursor:pointer;margin:0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:12px 0}input,button,select{max-width:100%;font:inherit;color:inherit;padding:10px;border:1px solid #bac9d6;border-radius:9px;background:white;margin:4px 0}label{display:block;font-size:15px;font-weight:600}label input:not([type=checkbox]),label select{display:block;width:100%}button{cursor:pointer;font-size:15px;font-weight:650}.go{background:#1456a0;color:white;border-color:#1456a0}button:disabled{opacity:.5}#msg{padding:12px;background:#e2edf9;border-radius:8px}#msg.bad{color:#882919;background:#ffe8df}.grid article{background:#eff5fa;border-radius:10px;padding:14px}article b{display:block;font-size:21px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;vertical-align:top;padding:11px 8px;border-bottom:1px solid #dae2ea;overflow-wrap:anywhere}th{background:#18395c;color:white}td:nth-child(3){text-align:right;white-space:nowrap}td small{display:block;color:#586b80}tr:nth-child(even){background:#f7f9fb}.scroll{overflow:auto}#report{min-width:780px}dialog{width:min(600px,94vw);border:none;border-radius:14px;color:inherit}dialog::backdrop{background:#132c47aa}#detail{white-space:pre-wrap;overflow-wrap:anywhere}#key{width:215px}a{color:#1656a0}button.link{border:none;text-decoration:underline;color:#1456a0;padding:0;background:transparent}
 @media print{.no,details,dialog,header a,button,#msg{display:none!important}body,header,section,th{background:white;color:black;padding:0;border:0}main,header div{padding:0}#report{min-width:0;font-size:10px}.scroll{overflow:visible}tr{break-inside:avoid}small,td small{font-size:10px}td,th{padding:5px}@page{size:landscape;margin:10mm}}
@@ -191,11 +205,11 @@ const $=id=>document.getElementById(id),day=new Intl.DateTimeFormat('sv-SE',{tim
 let rows=[],obras=[],files={},page=0,chosen,issue=[],uuid='',range='',child,token,interval,dirty=false;
 const refresh=()=>{uuid=crypto.randomUUID();dirty=true};
 function reset(){files={};$('c').value=$('b').value='';$('confirm').checked=false;$('state').textContent='';token=null;clearInterval(interval);$('auto').disabled=false}
-function period(a,b){reset();$('from').value=a;$('to').value=b}
-period(day.slice(0,4)+'-01-01',day);
-$('month').onclick=()=>period(day.slice(0,7)+'-01',day);$('year').onclick=()=>period(day.slice(0,4)+'-01-01',day);
+function period(a,b){reset();uuid=crypto.randomUUID();$('from').value=a;$('to').value=b}
+period(window.municipalBudget.year()+'-01-01',window.municipalBudget.end());
+$('month').onclick=()=>period(window.municipalBudget.end().slice(0,7)+'-01',window.municipalBudget.end());$('year').onclick=()=>period(window.municipalBudget.year()+'-01-01',window.municipalBudget.end());
 $('from').onchange=$('to').onchange=reset;
-function dates(){let a=$('from').value,b=$('to').value;if(!a||!b||a>b||b>day||a.slice(0,4)!==b.slice(0,4))throw Error('Revisá las fechas.');return [a,b]}
+function dates(){let a=$('from').value,b=$('to').value;window.municipalBudget.assert(a,b);if(!a||!b||a>b||b>day||a.slice(0,4)!==b.slice(0,4))throw Error('Revisá las fechas.');return [a,b]}
 function button(id,fn){$(id).onclick=async()=>{const el=$(id);el.disabled=true;try{await fn()}catch(e){msg(e.message,true)}finally{el.disabled=false}}}
 function book(tabs,name){const w=XLSX.utils.book_new();for(const [n,r] of tabs)XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet(r),n);XLSX.writeFile(w,name+'.xlsx')}
 button('tpl',()=>book([['Cheques',[['Fecha','No. Cheque','Monto','Expediente','Beneficiario','Descripción','Estado','Cuenta monetaria','No. Pago','Obra']]],['Boletín',[['F.APROB','OPERACIÓN BANCARIA','No. DOCTO BANCARIO','MONTO DÉBITO','DESCRIPCIÓN','BENEFICIARIO','No. PAGO','OPERACIÓN TESORERÍA','Cuenta corriente']]]],'Plantilla-Tesoreria'));
@@ -208,6 +222,7 @@ function read(buf,k){
 for(const k of ['c','b'])$(k).onchange=()=>{stopPair();delete files[k];$('confirm').checked=false;$('state').textContent='';if(['c','b'].every(i=>files[i]||$(i).files.length))$('run').click()};
 let account='',revision='',edits=new Set(),archive=false;
 function install(data,a,b){
+ window.municipalBudget.assert(a,b);if(data.some(r=>String(r.fecha).slice(0,4)!==window.municipalBudget.year()))throw Error('Se recibieron cheques de otro ejercicio.');
  account=revision='';edits.clear();archive=false;$('save').disabled=false;$('cut').textContent='Cruce en pantalla. Falta confirmar el guardado en Neon.';
  rows=data;range=a+' / '+b;obras=[];$('info').textContent='Cargá el catálogo para revisar las obras.';$('results').hidden=false;$('title').textContent='Del '+dt(a)+' al '+dt(b);$('mes').replaceChildren(new Option('Todos',''),...[...new Set(rows.map(r=>r.fecha.slice(0,7)))].sort().map(m=>new Option(m,m)),new Option('Rango personalizado','custom'));
  for(const id of ['lo','hi']){$(id).min=a;$(id).max=b;$(id).value=''}
@@ -525,13 +540,15 @@ if(sessionKey()){
  $('cut').textContent='Abrí el consolidado anual con tu sesión de reportes.';
 }
 async function api(action,values={}){
+ const requestedYear=window.municipalBudget.year();if(values.year&&String(values.year)!==requestedYear)throw Error('Ejercicio distinto al seleccionado.');if(values.desde)window.municipalBudget.assert(values.desde,values.hasta);
+
  const key=municipalBridge?'':reportKey();if(!municipalBridge&&!key)missingKey();
  const response=municipalBridge?await municipalPost('cruces',{action,...values}):await fetch('https://br-fragrant-dew-bduj2wj3-chequesobras.compute.c-8.us-east-2.aws.neon.tech/cruces',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({action,...values})});
  if(!municipalBridge&&response.status===401){
   try{if(sessionKey()===key)sessionStorage.removeItem(sessionName)}catch{}
   $('key').value='';$('key').placeholder='Ingresá tu clave';missingKey()
  }
- const result=await response.json();if(!response.ok||!result.ok)throw Error(result.error||'No se confirmó la operación.');
+ const result=await response.json();if(requestedYear!==window.municipalBudget.year())throw Error('Cambió el presupuesto; volvé a consultar.');if(!response.ok||!result.ok)throw Error(result.error||'No se confirmó la operación.');
  if(!municipalBridge&&$('key').value.trim()===key){
   try{sessionStorage.setItem(sessionName,key);$('key').value='';$('key').placeholder='Clave disponible en esta pestaña'}catch{}
  }
@@ -555,9 +572,9 @@ function showAnnual(r){
 }
 button('annual',async()=>{
  if(dirty&&!confirm('¿Abrir el consolidado y descartar los cambios sin guardar?'))return;
- const id=uuid,year=$('from').value.slice(0,4),r=await api('anual',{year});
+ dates();const id=uuid,year=window.municipalBudget.year(),r=await api('anual',{year});
  if(id!==uuid)return;
- if(!r.filas.length){$('cut').textContent='Sin cheques guardados en '+year+'.';return}
+ if(!r.filas.length){rows=[];obras=[];$('results').hidden=true;$('cut').textContent='Sin cheques guardados en '+year+'.';return}
  showAnnual(r);msg('Consolidado recuperado de Neon. Podés filtrar por mes o fechas.');$('msg').scrollIntoView({block:'center'});
  try{await catalog()}catch(e){$('info').textContent=e.message}
 });
@@ -571,15 +588,17 @@ async function saveCross(){
  msg('Verificado en Neon · '+r.nuevos+' nuevos · '+r.modificados+' modificados · '+r.iguales+' sin cambios · '+r.anulados+' nuevas anulaciones. '+(r.ausentes?r.ausentes+' registros previos ausentes del envío se conservaron. Revisalos. ':'')+'Total anual de filas · '+rows.length,!!r.ausentes)
 }
 button('save',saveCross);
-button('list',async()=>{const r=await api('lista');$('history').replaceChildren(...r.lista.map(z=>new Option('#'+z.id+' · '+dt(z.desde)+' – '+dt(z.hasta),z.id)));msg(r.lista.length+' consultas disponibles.')});
+button('list',async()=>{const r=await api('lista');$('history').replaceChildren(...r.lista.filter(z=>z.desde.slice(0,4)===window.municipalBudget.year()&&z.hasta.slice(0,4)===window.municipalBudget.year()).map(z=>new Option('#'+z.id+' · '+dt(z.desde)+' – '+dt(z.hasta),z.id)));msg(r.lista.length+' consultas disponibles.')});
 button('load',async()=>{if(!$('history').value)throw Error('Elegí una consulta guardada.');if(dirty&&!confirm('¿Salir del cruce actual sin guardar?'))return;const r=await api('abrir',{id:$('history').value});issue=[];install(r.filas,r.desde,r.hasta);uuid=crypto.randomUUID();dirty=false;archive=true;$('save').disabled=true;$('cut').textContent='Respaldo anterior de solo lectura.';msg('Respaldo recuperado de Neon.');await catalog()});
 
+window.addEventListener('budget-year-change',()=>{stopPair();rows=[];obras=[];issue=[];dirty=false;reset();uuid=crypto.randomUUID();$('results').hidden=true;$('history').replaceChildren();period(window.municipalBudget.year()+'-01-01',window.municipalBudget.end());msg('Presupuesto '+window.municipalBudget.year()+'. Abrí el consolidado anual.');});
+const fiscalLabel=document.createElement('p');fiscalLabel.textContent='Presupuesto '+window.municipalBudget.year();document.querySelector('header').append(fiscalLabel);window.addEventListener('budget-year-change',()=>fiscalLabel.textContent='Presupuesto '+window.municipalBudget.year());
 const portal='https://sicoingl.minfin.gob.gt';
 function stopPair(){clearInterval(interval);token=null;$('auto').disabled=false}
 $('auto').onclick=()=>{
  try{
  if(!municipalBridge&&$('autosave').checked&&!reportKey())missingKey();
- const [from,to]=dates();if(from.slice(0,4)!==day.slice(0,4))throw Error('Para otro ejercicio usá archivos.');
+ const [from,to]=dates();
  if($('autosave').checked){
  const probe=api('corte',{year:from.slice(0,4)});const before=uuid;probe.then(r=>{if(before!==uuid)return;$('cut').textContent=r.hasta?'Último corte guardado · '+dt(r.hasta)+'. Revisando el período solicitado.':'Primer corte de este ejercicio.'}).catch(e=>{$('cut').textContent=e.message})
  }
@@ -603,3 +622,4 @@ window.addEventListener('message',async e=>{
 });
 
 </script></html>
+

@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.5.4
+// @version      2.5.5
 // @description  Incluye Cheques en PDF o Excel. Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica registros. En Ingresos graba los filtros del reporte.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -10,7 +10,7 @@
 // ==/UserScript==
 (()=>{
 'use strict';
-const VERSION='2.5.4';
+const VERSION='2.5.5';
 if(window!==top||document.getElementById('totoReportes'))return;
 const normal=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
 const routes=[
@@ -27,10 +27,13 @@ function docs(d=document){
  const a=[d];for(const f of d.querySelectorAll('frame,iframe'))try{const sub=f.contentDocument;if(sub&&sub.location.origin===location.origin)a.push(...docs(sub))}catch{}return a
 }
 const visible=e=>e.getClientRects().length&&e.getBoundingClientRect().width>0&&e.ownerDocument.defaultView.getComputedStyle(e).visibility==='visible';
+function fiscalYear(){const y=window.municipalFiscalYear||sessionStorage.getItem('municipal.fiscalYear')||'2026';return /^20\d{2}$/.test(y)?y:'2026'}
+function fiscalEnd(){const d=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());return fiscalYear()===d.slice(0,4)?d:fiscalYear()+'-12-31'}
+window.setMunicipalFiscalYear=y=>{if(!/^20\d{2}$/.test(y))return;window.municipalFiscalYear=y;sessionStorage.setItem('municipal.fiscalYear',y);rangeFrom.value=y+'-01-01';rangeTo.value=fiscalEnd();status.textContent='Presupuesto '+y+' · Elegí este ejercicio en SICOIN GL antes de consultar.';};
 function verify(){
  const h=docs().find(d=>/\/menu\/heading\.aspx$/i.test(d.location.pathname));
  const str=normal(h?.body?.innerText);
- if(!str.includes('municipalidad de totonicapan')||!str.includes('ejercicio fiscal: '+new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date()).slice(0,4))||str.match(/\b12\d{6}\b/g)?.some(x=>x!=='12100801'))throw Error('Revisá entidad y ejercicio actual en el encabezado. No se hizo ningún cambio.')
+ if(!str.includes('municipalidad de totonicapan')||!str.includes('ejercicio fiscal: '+fiscalYear())||str.match(/\b12\d{6}\b/g)?.some(x=>x!=='12100801'))throw Error('Revisá Municipalidad de Totonicapán y el ejercicio seleccionado en el encabezado de SICOIN. No se generó el reporte.')
 }
 const host=document.createElement('div');host.id='totoReportes';host.style.cssText='position:fixed;top:12px;left:12px;z-index:2147483630;transform-origin:top left';document.documentElement.append(host);
 const root=host.attachShadow({mode:'closed'});
@@ -173,7 +176,7 @@ async function prepare(){
  verify();if(sel.selectedIndex!==0)throw Error('Seleccioná Egresos y abrí el consolidado.');
  const list=docs().filter(d=>d.querySelector('#FECHA_INICIO')&&d.querySelector('#EJERCICIO_L'));
  if(list.length!==1)throw Error('Abrí Ejecución de Egresos Consolidado del Ejercicio.');
- const d=list[0],get=id=>d.getElementById(id),today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date()),year=today.slice(0,4);
+ const d=list[0],get=id=>d.getElementById(id),today=fiscalEnd(),year=fiscalYear();
  if(!/ejecucion de egresos/.test(normal(d.body.innerText))||!get('Excel')||!get('FECHA_FIN'))throw Error('El formulario no coincide.');
  if(!confirm('Confirmá que abriste el consolidado de egresos de Totonicapán. ¿Preparar del 01/01/'+year+' al '+today.split('-').reverse().join('/')+' en Excel?'))return;
  const change=e=>e.dispatchEvent(new d.defaultView.Event('change',{bubbles:true}));
@@ -237,7 +240,7 @@ function transferDates(){
  const iso=v=>{const m=String(v).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);if(!m)throw Error('Revisá las fechas.');const x=m[3]+'-'+m[2]+'-'+m[1];if(Number.isNaN(Date.parse(x+'T12:00:00Z'))||new Date(x+'T12:00:00Z').toISOString().slice(0,10)!==x)throw Error('Fecha inválida.');return x;};
  const from=iso(get('FECHA_INICIO')?.value),to=iso(get('FECHA_FIN')?.value);
  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
- if(!from.endsWith('-01-01')||from>to||to>today||from.slice(0,4)!==to.slice(0,4)||to.slice(0,4)!==today.slice(0,4)||get('EJERCICIO_L')?.selectedOptions[0]?.text.trim()!==to.slice(0,4))throw Error('Revisá el corte anual, las fechas y el ejercicio actual.');
+ if(!from.endsWith('-01-01')||from>to||to>today||from.slice(0,4)!==to.slice(0,4)||to.slice(0,4)!==fiscalYear()||get('EJERCICIO_L')?.selectedOptions[0]?.text.trim()!==to.slice(0,4))throw Error('Revisá el corte anual, las fechas y el ejercicio seleccionado.');
  if(!get('Excel')?.checked||['PROGRAMA','ACTIVIDAD','GRUPO'].some(k=>!/^tod[oa]s\b/.test(normal(get(k)?.selectedOptions[0]?.text))))throw Error('Seleccioná Excel y Todos en los tres filtros.');
  return {d,from,to};
 }
@@ -388,7 +391,7 @@ const rangeBox=document.createElement('div');
 rangeBox.innerHTML='<label style="display:block;margin-top:8px">Desde <input type="date" aria-label="Fecha inicial del reporte"></label><label style="display:block">Hasta <input type="date" aria-label="Fecha final del reporte"></label>';
 rangeBox.querySelectorAll('input').forEach(e=>e.style.cssText='font:16px system-ui;max-width:100%;box-sizing:border-box;padding:6px');
 const [rangeFrom,rangeTo]=rangeBox.querySelectorAll('input');
-rangeFrom.value=currentDay().slice(0,4)+'-01-01';rangeTo.value=currentDay();nav.after(rangeBox);
+rangeFrom.value=fiscalYear()+'-01-01';rangeTo.value=fiscalEnd();nav.after(rangeBox);
 const saveAccountsButton=document.createElement('button');saveAccountsButton.textContent='Enviar cuentas y guardar en Neon';status.before(saveAccountsButton);
 const exportListButton=document.createElement('button');exportListButton.textContent='Exportar lista de pendientes para Excel (CSV)';status.before(exportListButton);
 const reportLibrary=document.createElement('button');status.before(reportLibrary);
@@ -412,8 +415,8 @@ sel.onchange=()=>{if(actionBusy||transferBusy)return;diagnosticBox.hidden=true;s
 function range(){
  const from=rangeFrom.value,to=rangeTo.value,day=currentDay();
  const valid=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T12:00:00Z'))&&new Date(s+'T12:00:00Z').toISOString().slice(0,10)===s;
- if(!valid(from)||!valid(to)||from>to||to>day||from.slice(0,4)!==day.slice(0,4)||to.slice(0,4)!==day.slice(0,4))throw Error('Elegí fechas válidas del ejercicio actual, desde ≤ hasta y sin fechas futuras.');
- return {from,to,year:day.slice(0,4)};
+ if(!valid(from)||!valid(to)||from>to||to>day||from.slice(0,4)!==fiscalYear()||to.slice(0,4)!==fiscalYear())throw Error('Elegí fechas válidas del ejercicio seleccionado, desde ≤ hasta y sin fechas futuras.');
+ return {from,to,year:fiscalYear()};
 }
 function documentID(d){try{const u=new URL(d.location.href);return u.searchParams.get('ID')||u.searchParams.get('id')}catch{return null}}
 function profileDocument(p=currentProfile()){
@@ -894,7 +897,8 @@ window.addEventListener('message',event=>{
  if(actionBusy||transferBusy)return;
  if(sel.value==="cheques")return;
  const index=profiles.findIndex(p=>p.name===data.reportType);if(index<0)return;
- if(data.automatic===true){try{verify()}catch{event.source.postMessage({type:'toto-report-stage',token:data.token,message:'Esperando una sesión de Totonicapán y el ejercicio actual. Iniciá sesión en SICOIN.'},appOrigin);return;}}
+ if(/^20\d{2}-\d{2}-\d{2}$/.test(data.from)&&data.from.slice(0,4)===data.to?.slice(0,4))window.setMunicipalFiscalYear(data.from.slice(0,4));
+ if(data.automatic===true){try{verify()}catch{event.source.postMessage({type:'toto-report-stage',token:data.token,message:'Esperando una sesión de Totonicapán y el ejercicio seleccionado. Iniciá sesión en SICOIN.'},appOrigin);return;}}
  if(appRequest?.token===data.token){replyReport('toto-report-ready');return;}
  const previous=[rangeFrom.value,rangeTo.value];rangeFrom.value=data.from;rangeTo.value=data.to;
  try{range()}catch{[rangeFrom.value,rangeTo.value]=previous;return;}
@@ -1132,7 +1136,7 @@ for(const field of [start,end]){
  field.style.cssText='display:block;box-sizing:border-box;max-width:100%;width:100%;font:16px system-ui;padding:6px;margin:4px 0;border:0;border-radius:7px';
 }
 function resetChecks(){
- const day=currentDay();checkYear=day.slice(0,4);
+ const day=fiscalEnd();checkYear=fiscalYear();
  period.replaceChildren();
  if(!completed)period.add(new Option('Primera vez · enero a hoy','first'));
  else period.add(new Option('Elegí un mes o rango',''));
@@ -1145,7 +1149,7 @@ function resetChecks(){
  changePeriod();
 }
 function changePeriod(){
- const day=currentDay(),v=period.value,month=v==='first'?checkYear+'-01':v;
+ const day=fiscalEnd(),v=period.value,month=v==='first'?checkYear+'-01':v;
  for(const field of [start,end]){field.min=checkYear+'-01-01';field.max=day;field.disabled=v!=='custom'}
  start.value=!v||v==='custom'?'':month+'-01';
  end.value=!start.value?'':v==='first'||day.startsWith(month)?day:new Date(Date.UTC(+checkYear,+month.slice(5),0)).toISOString().slice(0,10);
@@ -1284,7 +1288,7 @@ function chooseCheck(e,option){
 }
 function checkRange(){
  const day=currentDay();
- if(!start.value||!end.value||start.value>end.value||end.value>day||start.value.slice(0,4)!==day.slice(0,4)||checkYear!==day.slice(0,4))throw Error('Elegí fechas del ejercicio actual, en orden y hasta hoy.');
+ if(!start.value||!end.value||start.value>end.value||end.value>day||start.value.slice(0,4)!==fiscalYear()||end.value.slice(0,4)!==fiscalYear()||checkYear!==fiscalYear())throw Error('Elegí fechas del ejercicio seleccionado, en orden y hasta hoy.');
  return [start.value,end.value]
 }
 const dateCheck=(e,v)=>e.type==='date'?v:toDMY(v);
@@ -1375,6 +1379,7 @@ let lastPair='';
 window.addEventListener('message',async event=>{
  const m=event.data;
  if(event.origin!==appOrigin||event.source!==window.opener||!event.source||m?.type!=='toto-pair'||!/^[-a-f0-9]{36}$/.test(m.token)||m.token===lastPair||actionBusy||transferBusy)return;
+ if(/^20\d{2}-\d{2}-\d{2}$/.test(m.from)&&m.from.slice(0,4)===m.to?.slice(0,4))window.setMunicipalFiscalYear(m.from.slice(0,4));
  try{verify()}catch{return}
  const send=data=>event.source.postMessage({type:'toto-pair-result',token:m.token,...data},appOrigin);
  lastPair=m.token;send({});
@@ -1406,3 +1411,4 @@ window.addEventListener('message',async event=>{
 });
 
 })();
+

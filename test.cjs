@@ -14,7 +14,7 @@ async function api(b){
 function device(idb=new IDBFactory()){
  const w=new JSDOM('<button id="gaOpen">Abrir</button>'+part,{url:'https://laha1476.github.io/presupuesto-totonicapan/',runScripts:'outside-only'}).window;
  const NativeDate=w.Date;w.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:['2026-12-26T18:00:00Z']))}static now(){return NativeDate.parse('2026-12-26T18:00:00Z')}};
- w.indexedDB=idb;w.XLSX=XLSX;w.webkit={messageHandlers:{municipalAccess:{}}};w.annualRequest=api;
+ w.eval(html.match(/<head>\s*<script>([\s\S]*?)<\/script>/)[1]);w.indexedDB=idb;w.XLSX=XLSX;w.webkit={messageHandlers:{municipalAccess:{}}};w.annualRequest=api;
  w.readAnnualChecks=async()=>({filas:[{fecha:'2026-12-20',cheque:'42',exp:'715',benef:'Prueba',desc:'IMPRESO · CONTRATOS · ESTIMACION CONTRATO 15-2026',estado:'Conciliado',cent:10000,obra:''}],hasta:'2026-12-24'});
  w.document.querySelector('dialog').showModal=function(){this.open=true};w.document.querySelector('dialog').close=function(){this.open=false};
  for(const s of w.document.querySelectorAll('script:not([src])'))w.eval(s.textContent);
@@ -51,3 +51,6 @@ function device(idb=new IDBFactory()){
  assert.equal((await annualRoutes({action:'documents-read',year:'oops'},query,response)).status,400);
  console.log('PASS: schema validation rejects incomplete payloads and extra fields before SQL');
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+
+require('./test-fiscal.cjs');
