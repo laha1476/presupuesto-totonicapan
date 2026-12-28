@@ -884,6 +884,12 @@ el('Read').onclick=()=>location.reload();
         <button type="button" class="stat" data-goto='{"estado":"sindev"}' style="background:transparent;text-align:left;border:0;border-left:1px solid var(--rule);cursor:pointer;font:inherit"><span class="k" style="display:block">Obras sin devengado registrado</span><span class="v" id="statObrasPend">—</span> <span style="color:#155397;font-size:13px;font-weight:600;text-decoration:underline">Ver listado →</span><span class="sub" id="statMontoPend"></span></button>
       </div>
     </div>
+    <section style="padding:14px 16px;margin-top:14px;border-radius:10px;border:1px solid var(--rule);background:#fffdf8">
+      <button id="allSicoin" type="button" style="font:600 16px system-ui;background:#104e98;color:white;border:0;border-radius:9px;padding:14px 21px;cursor:pointer">Actualizar todo desde SICOIN</button>
+      <span id="allNote" role="status" style="display:inline-block;margin:6px;font-weight:600"></span>
+      <div style="font-size:14px;margin-top:6px">Del 1 de enero a hoy · Reemplaza solo el corte de egresos de hoy si cambió. Mantené SICOIN abierto y confirmá Cheques y Boletín cuando se solicite. Al terminar, volvé a Presupuesto.</div>
+      <ol id="allList" style="line-height:1.65;margin-bottom:0"></ol>
+    </section>
     <section hidden id="pendingBudget" style="margin-top:18px;background:#fffdf8;border:1px solid var(--rule);border-radius:12px;padding:18px"></section>
     <section class="block">
       <div class="section-head"><span class="roman">I.</span><h2>¿Qué cambió desde el último corte?</h2><span class="sub" id="chgSub"></span></div>
@@ -5585,7 +5591,7 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
     return doc?.type==='Egresos' && doc.source==='sicoin-session' && doc.confirmed===true &&
       doc.municipality==='12100801' && doc.from===doc.date?.slice(0,4)+'-01-01';
   }
-  window.syncEgresosBudget=function(report,id){
+  window.syncEgresosBudget=function(report,id,guardToday){
     const key=report.date;
     if(expenseSyncs.has(key)){
       const running=expenseSyncs.get(key);
@@ -5594,7 +5600,7 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
     }
     const track=id&&eligibleExpense(report);
     if(track)try{localStorage.setItem(pendingKey,JSON.stringify({id:String(id),date:key}))}catch{}
-    const task=syncExpenseReport(report).then(result=>{
+    const task=syncExpenseReport(report,guardToday).then(result=>{
       if(track&&pendingExpense()?.id===String(id))try{localStorage.removeItem(pendingKey)}catch{}
       return result;
     }).finally(()=>expenseSyncs.delete(key));
@@ -5675,7 +5681,7 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
     }
     return cells;
   }
-  async function syncExpenseReport(report){
+  async function syncExpenseReport(report,guardToday){
     if(report.type!=='Egresos')throw Error('Solo Egresos consolidado actualiza el presupuesto.');
     const from=report.from,to=report.date;window.municipalBudget.assert(from,to);
     const validDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
@@ -5721,9 +5727,23 @@ window.addEventListener('DOMContentLoaded',()=>{if(new URLSearchParams(location.
     const signature=row=>JSON.stringify([row.period_start,row.period_end,...['programa','subprograma','proyecto','actividad','obra'].flatMap(k=>[String(row[k+'_code']??''),String(row[k+'_name']??'')]),...FIELDS.map(k=>Math.round(Number(row[FIELD_MAP[k]])*100))]);
     const expectedSignatures=expected.map(signature).sort();
     const matches=saved=>saved.length===expected.length&&saved.map(signature).sort().every((value,i)=>value===expectedSignatures[i]);
-    let saved=await readCut();const duplicate=saved.length>0;
+    let saved=await readCut();let duplicate=saved.length>0;
+    if(guardToday){
+      guardToday();
+      const detail=r=>JSON.stringify(parseRenglonesField(r.renglones).map(line=>[line.codigo,line.nombre,line.clasificador,...FIELDS.map(k=>Math.round((Number(line[k])||0)*100))]).sort());
+      const full=rows=>JSON.stringify(rows.map(r=>[signature(r),detail(r)]).sort());
+      if(duplicate&&full(saved)!==full(expected)){
+        if(to!==new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date())||!expected.every(r=>Array.isArray(r.renglones)))throw Error('Revisá la fecha o el detalle antes de reemplazar.');
+        guardToday();
+        await replaceSnapshotSafely(to,expected);
+        saved=await readCut();
+        if(full(saved)!==full(expected))throw Error('No se confirmó el reemplazo. Revisá el corte antes de repetir.');
+        duplicate=false;
+      }
+    }
     if(duplicate&&!matches(saved))throw Error('Ya existe un corte para esa fecha con datos diferentes. Se conservó sin reemplazarlo.');
-    if(!duplicate){
+    if(!duplicate&&!saved.length){
+      if(guardToday)guardToday();
       await insertVerifiedExpense(expected,readCut,matches);
     }
     let metaOK=!!V4.metaOk;
@@ -6654,6 +6674,121 @@ el('Open').onclick=()=>{
 </script>
 
 <script src="annual-neon.js?v=daily-records-1"></script>
+<script>
+(function municipalBatch(){
+ const $=id=>document.getElementById(id),btn=$('allSicoin'),note=$('allNote'),list=$('allList'),origin='https://sicoingl.minfin.gob.gt';
+ if(!btn||window!==top)return;
+ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
+ let running=false,changed=false;
+ window.addEventListener('budget-year-change',()=>{changed=true;if(!running){note.textContent='';list.replaceChildren()}});
+ function assertDay(day){if(changed||day!==today()||day!==window.municipalBudget.end())throw Error('Cambió el ejercicio o el día. Volvé a iniciar.');window.municipalBudget.assert(day)}
+ async function annual(day){
+  const launch=Array.from($('gestionAnual').querySelectorAll('button')).find(b=>b.textContent==='Consultar saldos y expedientes en SICOIN GL');
+  if(!launch||launch.disabled||!window.finishAnnual)throw Error('Revisá la consulta anual en Órdenes y contratos.');
+  const original=Object.getOwnPropertyDescriptor(window,'receiveAnnual');
+  const finish=window.finishAnnual,receive=window.receiveAnnual,results=new Set();
+  let orders=false;
+  try{
+   await new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>reject(Error('No se confirmó la consulta anual.')),2100000);
+    window.finishAnnual=message=>{clearTimeout(timeout);finish(message);if(message||results.size!==3||!orders)reject(Error(message||'Revisá las órdenes y contratos. Confirmados '+results.size+' de 3 y listado dinámico '+(orders?'guardado':'sin confirmar')));else resolve()};
+    Object.defineProperty(window,'receiveAnnual',{configurable:true,value:async(i,d,data)=>{
+     assertDay(day);if(d!==day)return false;
+     if(i===2&&window.preparePurchaseOrders){try{window.preparePurchaseOrders();orders=await window.receivePurchaseOrders(day,data)}finally{window.finishPurchaseOrders('');$('gestionAnual').close()}}
+     const ok=await receive(i,d,data);if(ok)results.add(i);return ok;
+    }});
+    launch.click();
+   });
+   return 'Contratos y órdenes comprobados';
+  }finally{window.finishAnnual=finish;Object.defineProperty(window,'receiveAnnual',original)}
+ }
+ function request(child,type,from,to){
+  const pair=type==='Cheques',token=pair?crypto.randomUUID():crypto.randomUUID().replaceAll('-','');
+  const packet={type:pair?'toto-pair':'toto-report-request',token,from,to,reportType:type,automatic:true};
+  const post=data=>child.postMessage(data,origin);
+  return new Promise((resolve,reject)=>{
+   const buffers={};let accepted=false;
+   const done=(error,result)=>{clearInterval(timer);clearTimeout(timeout);window.removeEventListener('message',onMessage);if(error)reject(Error(error));else resolve(result)};
+   const timer=setInterval(()=>{if(changed||child.closed)return done('Se interrumpió la conexión con SICOIN.');if(!accepted)post(packet)},1400);
+   const timeout=setTimeout(()=>done('SICOIN no confirmó la consulta. Revisá la sesión.'),600000);
+   function onMessage(e){
+    const m=e.data;if(e.origin!==origin||e.source!==child||m?.token!==token)return;
+    if(pair){
+     if(m.type!=='toto-pair-result')return;accepted=true;
+     if(m.error)return done(m.error);if(m.stage)note.textContent=m.stage;
+     if(!['c','b'].includes(m.k))return;
+     if(!(m.bytes instanceof ArrayBuffer)||!m.bytes.byteLength||m.bytes.byteLength>20000000)return done('Excel bancario inválido.');
+     buffers[m.k]=m.bytes;if(buffers.c&&buffers.b)done(null,buffers);return;
+    }
+    if(m.type==='toto-report-ready')accepted=true;
+    if(m.type==='toto-report-stage'){note.textContent=m.message;if(m.stopped)done(m.message||'SICOIN detuvo la consulta.');return}
+    if(m.type!=='toto-report-file')return;
+    const reply=(ok,message)=>post({type:'toto-report-result',token,ok,message});
+    if(m.reportType!==type||m.to!==to||m.municipality!=='12100801'||!(m.bytes instanceof ArrayBuffer)||!m.bytes.byteLength||m.bytes.byteLength>12000000||m.extension!==(['Pendientes','CODEDE'].includes(type)?'csv':'xls')){reply(false,'Archivo inesperado');return done('Revisá el archivo recibido.')}
+    post({type:'toto-report-received',token});done(null,{...m,reply});
+   }
+   window.addEventListener('message',onMessage);
+  });
+ }
+ async function bank(data,from,to){
+  const frame=document.createElement('iframe');frame.hidden=true;
+  try{
+   await new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(Error('No cargó Cheques y obras.')),45000);frame.onload=()=>{clearTimeout(t);resolve()};frame.src='./cheques-obras.html';document.body.append(frame)});
+   const w=frame.contentWindow,c=w.read(data.c,'C'),b=w.read(data.b,'B');
+   if(!c.account||c.account!==b.account||[c,b].some(x=>x.period?.join('/')!==from+'/'+to||x.issues.length))throw Error('Revisá las cuentas, fechas o filas omitidas en Cheques y obras.');
+   const filas=w.cross(c,b,from,to,true);if(!filas.length)throw Error('Sin movimientos verificables.');assertDay(to);
+   const r=await window.assignChecks({desde:from,hasta:to,filas,solicitud:crypto.randomUUID(),cuenta:c.account,revision:'',edits:[]});
+   if(!Array.isArray(r.filas))throw Error('Sin confirmación del consolidado.');
+   window.dispatchEvent(new CustomEvent('annual-checks',{detail:{year:to.slice(0,4),data:r}}));
+   return r.nuevos+' nuevos · '+r.modificados+' modificados · '+r.iguales+' iguales · '+r.anulados+' anulaciones';
+  }finally{frame.remove()}
+ }
+ async function save(type,file,from,to){
+  assertDay(to);if(type==='Cheques')return bank(file,from,to);
+  const {bytes,extension,token}=file,name=type.replaceAll(' ','_')+'_'+to+'.'+extension;
+  const csv=extension==='csv'?new TextDecoder('utf-8',{fatal:true}).decode(bytes):null;
+  if(type==='CODEDE'){
+   const rows=TotoAccountsCSV.parse(csv);if(!rows.length)throw Error('Sin cuentas válidas.');
+   const prev=await window.accountsRequest('latest');assertDay(to);
+   if(prev.consultation?.date===to&&prev.consultation.text===csv)return 'Sin cambios';
+   await window.accountsRequest('save',{date:to,name,text:csv});return rows.length+' cuentas guardadas';
+  }
+  if(!csv){const m=new Uint8Array(bytes);if(!(m[0]===208&&m[1]===207||m[0]===80&&m[1]===75))throw Error('No se recibió Excel.')}
+  const wb=csv?XLSX.read(csv,{type:'string',raw:true}):XLSX.read(bytes,{type:'array',cellFormula:false,cellHTML:false,cellText:true,sheetRows:20002});
+  const sheets=TotoReports.normalizeSheets(wb.SheetNames.map(name=>{const ws=wb.Sheets[name],ref=XLSX.utils.decode_range(ws['!fullref']||ws['!ref']||'A1');if(ref.e.r>=20000||ref.e.c>=100)throw Error('Archivo demasiado grande.');return {name,rows:XLSX.utils.sheet_to_json(ws,{header:1,range:0,raw:false,defval:'',blankrows:true})}}));
+  const check=TotoReports.inspect(sheets,type,{from,to});if(!check.rows)throw Error('Sin filas válidas.');
+  const doc={type,name,date:to,from,confirmed:false,source:'sicoin-session',sheets,check,municipality:'12100801'};
+  const last=(await window.reportsRequest('list')).reports.find(x=>x.date===to&&x.type===type);
+  let id;if(last){const old=(await window.reportsRequest('get',{id:last.id})).consultation?.document;if(old?.from===from&&JSON.stringify(old.sheets.map(s=>s.rows.map(r=>r.values)))===JSON.stringify(sheets.map(s=>s.rows.map(r=>r.values))))id=last.id}
+  const same=!!id;assertDay(to);
+  if(!id){const receipt=await window.reportsRequest('save',{requestId:token,document:doc});if(!receipt.stored||!receipt.id)throw Error('Neon no confirmó el reporte.');id=receipt.id}
+  if(type==='Egresos'){assertDay(to);const result=await window.syncEgresosBudget(doc,id,()=>assertDay(to));if(!result?.ok)throw Error('Corte sin confirmar.');return result.duplicate?'Corte sin cambios':'Corte diario verificado'}
+  return same?'Sin cambios':'Guardado en Neon';
+ }
+ btn.onclick=async()=>{
+  if(running)return;
+  const day=window.municipalBudget.end(),from=day.slice(0,4)+'-01-01';changed=false;
+  if(day!==today()){note.textContent='Elegí el ejercicio actual para actualizar todo.';return}
+  const native=!!window.webkit?.messageHandlers?.municipal;
+  running=true;btn.disabled=true;list.replaceChildren();let child,errors=0,count=0;
+  const step=async(name,fn)=>{const row=document.createElement('li');list.append(row);row.textContent=name+' · Consultando…';note.textContent='En curso · '+name;count++;
+   try{assertDay(day);const result=await fn();row.textContent=name+' · '+result;row.style.color='#176144'}catch(e){errors++;row.style.color='#913b1b';row.textContent=name+' · Sin confirmar. '+String(e.message||e).slice(0,280)}};
+  try{
+   if(native)await step('Órdenes y contratos',()=>annual(day));
+   else {errors++;count++;const row=document.createElement('li');row.textContent='Órdenes y contratos · Requiere la app de iPhone o iPad.';list.append(row)}
+   assertDay(day);child=window.open(origin+'/presentacion/login/frmLoginNuevo.aspx','_blank');if(!child)throw Error('Permití la ventana de SICOIN.');
+   for(const type of [...TotoReports.TYPES,'Cheques']){
+    assertDay(day);if(child.closed)throw Error('Se cerró SICOIN.');
+    await step(type,async()=>{const f=await request(child,type,from,day);try{const status=await save(type,f,from,day);f.reply?.(true,status);return status}catch(e){f.reply?.(false,'Revisá el resumen de la aplicación.');throw e}});
+    await pause(450);
+   }
+   note.textContent=(errors?'Actualización parcial':'Actualización completada')+' · '+(count-errors)+' de '+count+' confirmados · '+day;
+  }catch(e){note.textContent='Actualización interrumpida. '+e.message}
+  finally{running=false;btn.disabled=false;try{child?.close()}catch{} }
+ };
+})();
+</script>
 </body>
 </html>
 
