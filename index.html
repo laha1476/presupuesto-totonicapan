@@ -881,7 +881,7 @@ el('Read').onclick=()=>location.reload();
         <div class="stat"><div class="k">Pagado acumulado</div><div class="v" id="statPagado">—</div><div id="dPagado"></div></div>
         <div class="stat"><div class="k">Saldo por pagar</div><div class="v" id="statPorPagar">—</div><div id="dPorPagar"></div></div>
         <div class="stat"><div class="k">Saldo disponible</div><div class="v saldo-disp" id="statSaldo">—</div><div id="dSaldo"></div></div>
-        <div class="stat"><div class="k">Obras sin devengado registrado</div><div class="v" id="statObrasPend">—</div><span class="sub" id="statMontoPend"></span></div>
+        <button type="button" class="stat" data-goto='{"estado":"sindev"}' style="background:transparent;text-align:left;border:0;border-left:1px solid var(--rule);cursor:pointer;font:inherit"><span class="k" style="display:block">Obras sin devengado registrado</span><span class="v" id="statObrasPend">—</span> <span style="color:#155397;font-size:13px;font-weight:600;text-decoration:underline">Ver listado →</span><span class="sub" id="statMontoPend"></span></button>
       </div>
     </div>
 
