@@ -884,7 +884,7 @@ el('Read').onclick=()=>location.reload();
         <button type="button" class="stat" data-goto='{"estado":"sindev"}' style="background:transparent;text-align:left;border:0;border-left:1px solid var(--rule);cursor:pointer;font:inherit"><span class="k" style="display:block">Obras sin devengado registrado</span><span class="v" id="statObrasPend">—</span> <span style="color:#155397;font-size:13px;font-weight:600;text-decoration:underline">Ver listado →</span><span class="sub" id="statMontoPend"></span></button>
       </div>
     </div>
-
+    <section hidden id="pendingBudget" style="margin-top:18px;background:#fffdf8;border:1px solid var(--rule);border-radius:12px;padding:18px"></section>
     <section class="block">
       <div class="section-head"><span class="roman">I.</span><h2>¿Qué cambió desde el último corte?</h2><span class="sub" id="chgSub"></span></div>
       <div id="changeBox"></div>
@@ -3112,8 +3112,40 @@ el('Read').onclick=()=>location.reload();
   }
 
   /* ---- Hero ---- */
+  function renderPendingBudget(s,t){
+    const box=document.getElementById('pendingBudget');
+    box.hidden=!s;
+    box.innerHTML='';
+    if(!s)return;
+    const cents=n=>Math.round((+n||0)*100), q=n=>fmtQ(n/100);
+    const total=cents(t.vigente)-cents(t.devengado);
+    const groups=[[],[],[],[]], labels=['Registros sin devengado','Obras con ejecución parcial','Actividades con ejecución parcial (obra 000)','Otros saldos y ajustes'];
+    let diff=total;
+    for(const x of flat(s)){
+      const o=x.o, rest=cents(o.vigente)-cents(o.devengado);
+      if(!rest)continue;
+      const i=rest<0?3:isSinDev(o)?0:o.devengado<=0?3:String(o.codigo)==='000'?2:1;
+      groups[i].push({x,rest});
+      diff-=rest;
+    }
+    let html='<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:19px"><strong>Pendiente por ejecutar</strong><strong>'+q(total)+'</strong></div><p style="margin:6px 0 12px;font-size:14px">Presupuesto vigente menos devengado. Tocá cada grupo para ver los saldos de mayor a menor.</p>';
+    groups.forEach((rows,i)=>{
+      if(!rows.length)return;
+      const sum=rows.reduce((a,r)=>a+r.rest,0);
+      html+='<details style="border-top:1px solid var(--rule)"><summary style="cursor:pointer;padding:13px 0;color:#154d80;font-weight:600">'+labels[i]+' ('+rows.length+') · '+q(sum)+'</summary><div style="max-height:50vh;overflow:auto">';
+      for(const {x,rest} of rows.sort((a,b)=>b.rest-a.rest)){
+        const name=x.o.codigo==='000' && x.ctx.actividad?x.ctx.actividad:x.o.nombre;
+        html+='<button type="button" data-ficha="'+esc(x.key)+'" style="display:block;width:100%;white-space:normal;text-align:left;cursor:pointer;background:white;color:#172e44;border:0;border-top:1px solid #ddd;padding:12px;font:inherit"><small>Programa '+esc(x.pg.codigo)+' · '+esc(x.ctx.proyecto)+'</small><br>'+esc(name)+'<br><strong>Pendiente '+q(rest)+'</strong> · Disponible '+fmtQ(x.o.saldoDisponible)+' · <u>Ver ficha</u></button>';
+      }
+      html+='</div></details>';
+    });
+    if(diff)html+='<p>Diferencia entre el total y el detalle del corte: '+q(diff)+'</p>';
+    if(total===cents(t.saldoDisponible)+cents(t.preCompromiso)+cents(t.saldoPorDevengar))html+='<div style="background:#edf4fa;padding:12px;border-radius:8px;font-size:14px"><b>Del mismo total</b> · Disponible '+fmtQ(t.saldoDisponible)+' · Precompromiso '+fmtQ(t.preCompromiso)+' · Comprometido por devengar '+fmtQ(t.saldoPorDevengar)+'</div>';
+    box.innerHTML=html;
+  }
   function renderHero(){
     var s=currentSnapshot(), p=prevSnapshot(), t=totals(s), tp=p?totals(p):null;
+    renderPendingBudget(s,t);
     if(!s){for(const id of ['sealPct','statVigente','statDevengado','statPagado','statPorPagar','statSaldo','statObrasPend','statMontoPend','dVigente','dDevengado','dPagado','dPorPagar','dSaldo'])document.getElementById(id).textContent='—';document.getElementById('sealArc').style.strokeDashoffset=2*Math.PI*80;return;}
     var pct=t.vigente?(t.devengado/t.vigente*100):0;
     document.getElementById('sealPct').textContent=fmtPct(pct);
