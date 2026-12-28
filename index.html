@@ -3112,6 +3112,51 @@ el('Read').onclick=()=>location.reload();
   }
 
   /* ---- Hero ---- */
+  function pendingByExpense(entries,total,local){
+    const c=v=>Math.round((Number(v)||0)*100), money=v=>fmtQ(v/100);
+    const buckets=new Map();
+    let covered=0;
+    for(const x of entries){
+      const parts=new Map();
+      for(const r of x.o.renglones||[]){
+        const code=String(r.codigo||'').trim().padStart(3,'0');
+        const k=r.codigo!=null && String(r.codigo).trim() && /^\d{3}$/.test(code)?code[0]:'?';
+        if(!parts.has(k))parts.set(k,{x,amount:0,avail:0,lines:[]});
+        const part=parts.get(k), amount=c(r.vigente)-c(r.devengado);
+        part.amount+=amount;
+        part.avail+=c(r.saldoDisponible);
+        covered+=amount;
+        if(amount || c(r.saldoDisponible))part.lines.push({r,amount});
+      }
+      for(const [k,p] of parts){
+        if(!buckets.has(k))buckets.set(k,{amount:0,avail:0,items:[]});
+        const b=buckets.get(k);
+        b.amount+=p.amount;
+        b.avail+=p.avail;
+        if(p.lines.length)b.items.push(p);
+      }
+    }
+    if(!buckets.size)return '<p>Este corte no tiene detalle por renglón.</p>';
+    const labels=['Personal, salarios y prestaciones','Servicios no personales','Materiales y suministros','Propiedad, planta y equipo','Transferencias corrientes'];
+    let out='<div style="margin:14px 0"><strong>Pendiente por grupo de gasto</strong><div style="font-size:13px;margin:5px 0 10px">Tocá un grupo para ver el detalle. El saldo de personal incluye aportes y prestaciones. La fecha de pago se confirma con la nómina.</div>';
+    for(const k of [...buckets.keys()].sort()){
+      const b=buckets.get(k), color=renglonRangeColor(k+'00');
+      const title=k==='?'?'Sin código válido':'Grupo '+k+' · '+(labels[k]||k+'xx');
+      out+='<details style="margin:5px 0;background:'+color.bg+';border-left:4px solid '+color.border+';border-radius:6px;color:#172e44"><summary style="cursor:pointer;padding:12px;font-size:15px"><strong>'+title+'</strong> · <b>'+money(b.amount)+'</b> <small> · Disponible '+money(b.avail)+'</small></summary><div style="max-height:44vh;overflow:auto;background:#fff;padding:0 12px">';
+      if(!b.items.length)out+='<p>Sin saldo pendiente.</p>';
+      for(const p of b.items.sort((a,b)=>b.amount-a.amount)){
+        const x=p.x;
+        if(!local)out+='<details style="border-top:1px solid #ddd"><summary style="cursor:pointer;padding:12px 0;font-size:14px">Programa '+esc(x.pg.codigo)+' · '+esc(x.o.codigo==='000' && x.ctx.actividad?x.ctx.actividad:x.o.nombre)+' · <b>'+money(p.amount)+'</b></summary>';
+        for(const {r,amount} of p.lines.sort((a,b)=>b.amount-a.amount)){
+          out+='<div style="border-top:1px solid #eee;padding:9px 0;font-size:14px">'+esc(String(r.codigo))+' · '+esc(r.nombre||'')+' <small>'+esc(r.clasificador||'')+'</small><br><b>Pendiente '+money(amount)+'</b> · Disponible '+money(c(r.saldoDisponible))+'</div>';
+        }
+        if(!local)out+='<button type="button" class="go" style="margin:8px 0;padding:10px" data-ficha="'+esc(x.key)+'">Ver ficha completa</button></details>';
+      }
+      out+='</div></details>';
+    }
+    if(total!==covered)out+='<p>Saldo sin conciliar con los renglones: '+money(total-covered)+'</p>';
+    return out+'<strong style="display:block;margin-top:10px">Total de los grupos · '+money(covered)+'</strong></div>';
+  }
   function renderPendingBudget(s,t){
     const box=document.getElementById('pendingBudget');
     box.hidden=!s;
@@ -3129,6 +3174,7 @@ el('Read').onclick=()=>location.reload();
       diff-=rest;
     }
     let html='<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:19px"><strong>Pendiente por ejecutar</strong><strong>'+q(total)+'</strong></div><p style="margin:6px 0 12px;font-size:14px">Presupuesto vigente menos devengado. Tocá cada grupo para ver los saldos de mayor a menor.</p>';
+    html+=pendingByExpense(flat(s),total,false)+'<div style="margin:18px 0 8px"><strong>El mismo pendiente por estado de ejecución</strong></div>';
     groups.forEach((rows,i)=>{
       if(!rows.length)return;
       const sum=rows.reduce((a,r)=>a+r.rest,0);
@@ -3677,7 +3723,7 @@ el('Read').onclick=()=>location.reload();
       '<button id="ctOpen" type="button">Ver contratos y pagos</button><p id="ctSummary"></p></section>'+
       '<section hidden><div id="fcPlot"><div class="fc-tools"><select id="fcMode" aria-label="Mostrar cortes"><option value="changes">Solo cambios</option><option value="all">Todos los cortes</option><option value="month">Resumen mensual</option></select><select id="fcDays" aria-label="Período"><option value="0">Ejercicio al corte</option><option value="7">7 días</option><option value="15">15 días</option><option value="30">30 días</option><option value="90">90 días</option></select><button type="button" id="fcExpand">Ampliar</button></div><div class="fc-graph"><canvas id="fcChart"></canvas></div></div>'+
       '<p class="note-sm">Tocá un punto para ver los importes. Se incluye el último corte. Los cambios se calculan contra el corte anterior disponible, aunque esté oculto.</p><div class="fc-scroll"><table class="fc-t"><thead><tr><th>Corte</th><th>Vigente</th><th>Devengado</th><th>Pagado</th><th>% ejec.</th><th>Δ devengado</th><th>Δ pagado</th></tr></thead><tbody id="fcHistory"></tbody></table></div></section>'+
-      '<section hidden id="fcLines"><div class="fc-h">Renglones presupuestarios</div><div class="fc-scroll"><table class="fc-t"><thead><tr><th>Renglón</th><th>Nombre</th><th class="num">Vigente</th><th class="num">Devengado</th><th class="num">Saldo disp.</th><th class="num">Por devengar</th><th class="num">Δ devengado</th></tr></thead><tbody>'+rg+'</tbody></table></div>'+
+      '<section hidden id="fcLines">'+pendingByExpense([{o:o}],Math.round(o.vigente*100)-Math.round(o.devengado*100),true)+'<div class="fc-h">Renglones presupuestarios</div><div class="fc-scroll"><table class="fc-t"><thead><tr><th>Renglón</th><th>Nombre</th><th class="num">Vigente</th><th class="num">Devengado</th><th class="num">Saldo disp.</th><th class="num">Por devengar</th><th class="num">Δ devengado</th></tr></thead><tbody>'+rg+'</tbody></table></div>'+
       '</section><section hidden><div class="fc-h">Seguimiento</div>'+tkh+
       '<p class="note-sm">Datos de SNIP, comunidad, responsable y avance físico no vienen en el reporte de SICOIN; se mostrarán cuando existan fuentes verificadas.</p></section>'+
       '<section hidden id="ctPanel"><div class="fc-tools"><button class="ctRefresh" type="button">Actualizar cheques</button><button class="ctPDF" type="button" disabled>Informe PDF</button></div><div class="ctMsg" role="status"></div><div class="ctResult"></div><button type="button" class="ctSave" hidden>Confirmar selección en Neon</button></section>';
