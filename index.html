@@ -3134,13 +3134,16 @@ el('Read').onclick=()=>location.reload();
       const sum=rows.reduce((a,r)=>a+r.rest,0);
       html+='<details style="border-top:1px solid var(--rule)"><summary style="cursor:pointer;padding:13px 0;color:#154d80;font-weight:600">'+labels[i]+' ('+rows.length+') · '+q(sum)+'</summary><div style="max-height:50vh;overflow:auto">';
       for(const {x,rest} of rows.sort((a,b)=>b.rest-a.rest)){
+        const delta=rest-cents(x.o.saldoDisponible)-cents(x.o.preCompromiso)-cents(x.o.saldoPorDevengar);
         const name=x.o.codigo==='000' && x.ctx.actividad?x.ctx.actividad:x.o.nombre;
-        html+='<button type="button" data-ficha="'+esc(x.key)+'" style="display:block;width:100%;white-space:normal;text-align:left;cursor:pointer;background:white;color:#172e44;border:0;border-top:1px solid #ddd;padding:12px;font:inherit"><small>Programa '+esc(x.pg.codigo)+' · '+esc(x.ctx.proyecto)+'</small><br>'+esc(name)+'<br><strong>Pendiente '+q(rest)+'</strong> · Disponible '+fmtQ(x.o.saldoDisponible)+' · <u>Ver ficha</u></button>';
+        html+='<button type="button" data-ficha="'+esc(x.key)+'" style="display:block;width:100%;white-space:normal;text-align:left;cursor:pointer;background:white;color:#172e44;border:0;border-top:1px solid #ddd;padding:12px;font:inherit"><small>Programa '+esc(x.pg.codigo)+' · '+esc(x.ctx.proyecto)+'</small><br>'+esc(name)+'<br><strong>Pendiente '+q(rest)+'</strong> · Disponible '+fmtQ(x.o.saldoDisponible)+(delta?' · Diferencia por revisar '+q(delta):'')+' · <u>Ver ficha</u></button>';
       }
       html+='</div></details>';
     });
     if(diff)html+='<p>Diferencia entre el total y el detalle del corte: '+q(diff)+'</p>';
-    if(total===cents(t.saldoDisponible)+cents(t.preCompromiso)+cents(t.saldoPorDevengar))html+='<div style="background:#edf4fa;padding:12px;border-radius:8px;font-size:14px"><b>Del mismo total</b> · Disponible '+fmtQ(t.saldoDisponible)+' · Precompromiso '+fmtQ(t.preCompromiso)+' · Comprometido por devengar '+fmtQ(t.saldoPorDevengar)+'</div>';
+    const gap=total-cents(t.saldoDisponible)-cents(t.preCompromiso)-cents(t.saldoPorDevengar);
+    html+='<div style="background:#edf4fa;padding:12px;border-radius:8px;font-size:14px"><b>Del mismo total</b> · Disponible '+fmtQ(t.saldoDisponible)+' · Precompromiso '+fmtQ(t.preCompromiso)+' · Comprometido por devengar '+fmtQ(t.saldoPorDevengar)+'</div>';
+    if(gap)html+='<p style="color:#884611">Diferencia por revisar entre el pendiente y sus componentes: '+q(gap)+'</p>';
     box.innerHTML=html;
   }
   function renderHero(){
