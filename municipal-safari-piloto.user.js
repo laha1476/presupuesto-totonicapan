@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.5.5
+// @version      2.5.6
 // @description  Incluye Cheques en PDF o Excel. Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica registros. En Ingresos graba los filtros del reporte.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -10,7 +10,7 @@
 // ==/UserScript==
 (()=>{
 'use strict';
-const VERSION='2.5.5';
+const VERSION='2.5.6';
 if(window!==top||document.getElementById('totoReportes'))return;
 const normal=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
 const routes=[
@@ -1383,7 +1383,9 @@ window.addEventListener('message',async event=>{
  try{verify()}catch{return}
  const send=data=>event.source.postMessage({type:'toto-pair-result',token:m.token,...data},appOrigin);
  lastPair=m.token;send({});
- if(pendingCheck||!/^20\d\d-\d\d-\d\d$/.test(m.from)||!/^20\d\d-\d\d-\d\d$/.test(m.to)||!window.confirm('¿Enviar Cheques y Boletín de Caja del '+toDMY(m.from)+' al '+toDMY(m.to)+' a Cheques y obras de laha1476.github.io? Confirmá solo si abriste esa consulta.')){send({error:'Solicitud cancelada o impresión previa pendiente.'});return}
+ const automatic=m.automatic===true,day=currentDay();
+ if(automatic&&(m.from!==day.slice(0,4)+'-01-01'||m.to!==day)){send({error:'Actualizar todo requiere del 1 de enero a hoy. Volvé a iniciar desde la aplicación.'});return}
+ if(pendingCheck||!/^20\d\d-\d\d-\d\d$/.test(m.from)||!/^20\d\d-\d\d-\d\d$/.test(m.to)||(!automatic&&!window.confirm('¿Enviar Cheques y Boletín de Caja del '+toDMY(m.from)+' al '+toDMY(m.to)+' a Cheques y obras de laha1476.github.io? Confirmá solo si abriste esa consulta.'))){send({error:'Solicitud cancelada o impresión previa pendiente.'});return}
  sel.value='cheques';resetChecks();period.value='custom';changePeriod();start.value=m.from;end.value=m.to;fmt.value='excel';updateActions();
  await runAction(async()=>{
  try{
