@@ -108,6 +108,30 @@ window.reportsRequest=async function(action,payload){
   if(!response.ok||result.ok!==true)throw Error(result.error||'No se confirmó la operación en Neon.');
   return result;
 };
+window.prepareMunicipalUpdate=async function(day,progress=()=>{}){
+  const verifyDay=()=>{
+    const current=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
+    window.municipalBudget.assert(day);
+    if(day!==current||day!==window.municipalBudget.end())throw Error('Cambió el día o el ejercicio. Volvé a iniciar.');
+  };
+  verifyDay();
+  progress('Comprobando la clave de edición del presupuesto…');
+  // Contradictory filters validate the write credential without matching any row.
+  const probe=await new B('budget_obras_snapshots').update({created_by:null}).eq('id',0).gt('id',0).select('id');
+  if(probe.error)throw Error(probe.error.cancelled?'Cancelaste la clave de edición. No se inició la actualización.':'No se pudo validar la clave de edición del presupuesto. '+probe.error.message);
+  if(!Array.isArray(probe.data)||probe.data.length)throw Error('No se confirmó la comprobación de acceso al presupuesto.');
+  verifyDay();
+  progress('Comprobando el acceso a reportes, cuentas y cheques…');
+  await window.reportsRequest('status');
+  verifyDay();
+  await window.readAnnualChecks(day.slice(0,4));
+  verifyDay();
+  await window.accountsRequest('latest');
+  verifyDay();
+  await window.annualRequest({action:'documents-read',year:day.slice(0,4)});
+  verifyDay();
+  return {ok:true,day};
+};
 var ch={on:function(){return ch},subscribe:function(){return ch}};
 window.neonData={createClient:function(){return{from:function(t){return new B(t)},channel:function(){return ch}}}};})();</script>
 <style>
@@ -6693,11 +6717,13 @@ el('Open').onclick=()=>{
    await new Promise((resolve,reject)=>{
     const timeout=setTimeout(()=>reject(Error('No se confirmó la consulta anual.')),2100000);
     window.finishAnnual=message=>{clearTimeout(timeout);finish(message);if(message||results.size!==3||!orders)reject(Error(message||'Revisá las órdenes y contratos. Confirmados '+results.size+' de 3 y listado dinámico '+(orders?'guardado':'sin confirmar')));else resolve()};
-    Object.defineProperty(window,'receiveAnnual',{configurable:true,value:async(i,d,data)=>{
+    const batchReceive=async(i,d,data)=>{
      assertDay(day);if(d!==day)return false;
      if(i===2&&window.preparePurchaseOrders){try{window.preparePurchaseOrders();orders=await window.receivePurchaseOrders(day,data)}finally{window.finishPurchaseOrders('');$('gestionAnual').close()}}
      const ok=await receive(i,d,data);if(ok)results.add(i);return ok;
-    }});
+    };
+    batchReceive.withFiles=true;
+    Object.defineProperty(window,'receiveAnnual',{configurable:true,writable:true,value:batchReceive});
     launch.click();
    });
    return 'Contratos y órdenes comprobados';
@@ -6775,6 +6801,9 @@ el('Open').onclick=()=>{
   const step=async(name,fn)=>{const row=document.createElement('li');list.append(row);row.textContent=name+' · Consultando…';note.textContent='En curso · '+name;count++;
    try{assertDay(day);const result=await fn();row.textContent=name+' · '+result;row.style.color='#176144'}catch(e){errors++;row.style.color='#913b1b';row.textContent=name+' · Sin confirmar. '+String(e.message||e).slice(0,280)}};
   try{
+   note.textContent='Comprobando acceso antes de iniciar…';
+   await window.prepareMunicipalUpdate(day,message=>{note.textContent=message});
+   assertDay(day);
    if(native)await step('Órdenes y contratos',()=>annual(day));
    else {errors++;count++;const row=document.createElement('li');row.textContent='Órdenes y contratos · Requiere la app de iPhone o iPad.';list.append(row)}
    assertDay(day);child=window.open(origin+'/presentacion/login/frmLoginNuevo.aspx','_blank');if(!child)throw Error('Permití la ventana de SICOIN.');
