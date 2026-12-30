@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.5.6
+// @version      2.5.7
 // @description  Incluye Cheques en PDF o Excel. Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica registros. En Ingresos graba los filtros del reporte.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -10,7 +10,7 @@
 // ==/UserScript==
 (()=>{
 'use strict';
-const VERSION='2.5.6';
+const VERSION='2.5.7';
 if(window!==top||document.getElementById('totoReportes'))return;
 const normal=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
 const routes=[
@@ -64,6 +64,18 @@ status.before(movePanel);
 movePanel.onclick=()=>{panelAtTop=!panelAtTop;movePanel.textContent=panelAtTop?'Mover panel abajo':'Mover panel arriba';placePanel()};
 if(typeof ResizeObserver==='function')new ResizeObserver(placePanel).observe(root.querySelector('details'));
 placePanel();
+// Bounded diagnostic history contains only fixed stage names and numeric counts.
+const traceKey='municipal.reportTrace.v1';
+let reportTrace=[];
+try{const saved=JSON.parse(sessionStorage.getItem(traceKey)||'[]');if(Array.isArray(saved))reportTrace=saved.slice(-100).filter(x=>x&&typeof x.stage==='string'&&/^[a-z-]{1,40}$/.test(x.stage)).map(x=>({stage:x.stage,at:Number(x.at)||0,index:Number.isInteger(x.index)?x.index:-1,count:Number.isInteger(x.count)?x.count:0}));}catch{}
+function traceReport(stage,count=0){
+ const index=sel.value==='cheques'?8:sel.selectedIndex;
+ reportTrace.push({stage,at:Date.now(),index,count:Number.isInteger(count)?count:0});reportTrace=reportTrace.slice(-100);
+ try{sessionStorage.setItem(traceKey,JSON.stringify(reportTrace));}catch{}
+}
+traceReport('helper-ready');
+window.addEventListener('pagehide',()=>traceReport('page-hidden'));
+
 // Structural diagnostics: no field values, cookies, storage or URL parameters.
 function reportStructure(){
  const all=docs(), report=[profileDocument()];
@@ -104,7 +116,7 @@ diagnosticText.setAttribute('aria-label','Comprobación técnica sin credenciale
 diagnosticText.style.cssText='box-sizing:border-box;width:100%;height:160px;margin-top:10px;font:12px monospace;color:#123;background:white';
 const copyDiagnostic=document.createElement('button');copyDiagnostic.textContent='Copiar comprobación';
 diagnosticBox.append(diagnosticText,copyDiagnostic);status.after(diagnosticBox);
-diagnose.onclick=()=>{try{diagnosticText.value=JSON.stringify(reportStructure(),null,2);diagnosticBox.hidden=false;status.textContent='Copiá esta comprobación y compartila en el chat de configuración. No incluye claves y no imprime ni guarda datos.';}catch(e){status.textContent=e.message;}};
+diagnose.onclick=()=>{try{let structure;try{structure=reportStructure()}catch{structure={note:'Formulario no disponible; se conserva el historial de etapas.'}}diagnosticText.value=JSON.stringify({structure,trace:reportTrace},null,2);diagnosticBox.hidden=false;status.textContent='Copiá esta comprobación y compartila en el chat de configuración. No incluye claves y no imprime ni guarda datos.';}catch(e){status.textContent=e.message;}};
 copyDiagnostic.onclick=async()=>{try{await navigator.clipboard.writeText(diagnosticText.value);status.textContent='Comprobación copiada. Pegala en el chat de configuración.';}catch{diagnosticText.focus();diagnosticText.select();status.textContent='Mantené presionado el texto seleccionado y elegí Copiar.';}};
 
 function choices(label){
@@ -362,7 +374,7 @@ async function transfer(generate,automatic=false){
   status.textContent=automatic?'4 de 4 · Verificando los 11 importes y guardando el corte…':'Enviando el XLS…';
   const result=conn.expect('sicoin-result','',240000);conn.post('sicoin-file',generate?{bytes,from:info.from,to:info.to,saveAutomatically:automatic}:{bytes,inferPeriod:true});
   conn.post('sicoin-stage',{stage:'checking'});
-  const answer=await result;status.textContent=answer.message;
+  const answer=await result;traceReport(answer.ok===true?'accounts-saved':'accounts-rejected');status.textContent=answer.message;if(answer.ok!==true)throw Error(answer.message||'No se confirmó el guardado de cuentas.');
   if(answer.ok){fileInput.value='';sendFileButton.hidden=false;}
  }catch(err){status.textContent=err.message;conn?.post('sicoin-stage',{stage:'stopped'});}
  finally{conn?.close();transferBusy=false;generateButton.disabled=fileButton.disabled=sendFileButton.disabled=downloadButton.disabled=false;if(automatic)primary.disabled=false;}
@@ -630,7 +642,7 @@ async function openIncomeForRequest(p){
  }
 }
 async function openSelected(reopen=false){
- verify();const p=currentProfile(),u=new URL(p.entry,location.origin);
+ traceReport('opening-report');verify();const p=currentProfile(),u=new URL(p.entry,location.origin);
  let previousIncome=null;try{previousIncome=profileDocument(p)}catch{}
  if(!reopen&&previousIncome&&(p.kind!=='dynamic'||!dynamicPreparationBlocked&&!incomeGridDown())){if(p.kind==='dynamic')return incomeFramesReady(p);return previousIncome;}
  if(p.kind==='accounts'&&docs().some(d=>documentID(d)==='00814267'&&d.getElementById('DataGrid1')))return;
@@ -853,13 +865,13 @@ async function exportGrid(accounts,send){
   d=profileDocument(p);g=gridData(d);
   if(seen.has(g.page))throw Error('La paginación se repitió. No se descargó una lista incompleta.');seen.add(g.page);
   if(!columns)columns=g.columns;else if(JSON.stringify(columns)!==JSON.stringify(g.columns))throw Error('Cambió la estructura de la tabla durante la lectura.');
-  collected.push(...g.data);status.textContent='Leyendo página '+g.page+' de '+p.name+'…';
+  collected.push(...g.data);traceReport('page-read',g.page);status.textContent='Leyendo página '+g.page+' de '+p.name+'…';
   let next=g.nums.find(a=>Number(a.textContent.trim())===g.page+1);
   if(!next){const links=[...g.pager.querySelectorAll('a')];const last=links.at(-1);if(last&&/^\.{3}$/.test(last.textContent.trim()))next=last;}
   if(!next){
    if(!collected.length)throw Error('La tabla no contiene registros para exportar.');
    const csv='\uFEFF'+[columns,...collected].map(row=>row.slice(1).map(csvCell).join(',')).join('\r\n');
-   if(send)return {date:reportDate,name:(accounts?'Cuentas_escriturales':'Expedientes_pendientes')+'_Totonicapan_'+reportDate+'.csv',text:csv,count:collected.length};
+   if(send){traceReport('reading-complete',collected.length);return {date:reportDate,name:(accounts?'Cuentas_escriturales':'Expedientes_pendientes')+'_Totonicapan_'+reportDate+'.csv',text:csv,count:collected.length};}
    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=(accounts?'Cuentas_escriturales_CODEDE_y_otras':'Expedientes_pendientes')+'_Totonicapan_'+currentDay()+'.csv';document.documentElement.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
    status.textContent='Se solicitó guardar '+collected.length+' registros de '+seen.size+' páginas en CSV para Excel. '+(accounts?'Incluye todas las fuentes; identificá CODEDE por el nombre completo de la cuenta.':'Conservá el estado de cada expediente al revisarlos.');return;
   }
@@ -870,7 +882,7 @@ async function exportGrid(accounts,send){
 async function sendAccounts(){
  verify();
  // Open the receiving window during the tap; finish navigation before reading accounts.
- const conn=connectApp('sicoin-accounts');
+ traceReport('accounts-start');const conn=connectApp('sicoin-accounts');
  try{
   status.textContent='Conectando con la aplicación…';
   await conn.ready;
@@ -879,10 +891,10 @@ async function sendAccounts(){
   const report=await exportGrid(true,true);
   if(new Blob([report.text]).size>5000000)throw Error('El reporte supera el límite de 5 MB.');
   const result=conn.expect('accounts-result','',180000);
-  conn.post('accounts-report',{report});
+  traceReport('accounts-sending',report.count);conn.post('accounts-report',{report});
   status.textContent='Se enviaron '+report.count+' cuentas. Abrí la pestaña de la aplicación para completar el guardado.';
   const answer=await result;
-  status.textContent=answer.message;
+  traceReport(answer.ok===true?'accounts-saved':'accounts-rejected');status.textContent=answer.message;if(answer.ok!==true)throw Error(answer.message||'No se confirmó el guardado de cuentas.');
  }catch(error){conn.post('accounts-stage',{message:error.message});throw error;}
  finally{conn.close();}
 }
@@ -1007,7 +1019,7 @@ async function updateRequestedReport(){
  if(['accounts','pending'].includes(p.kind)&&request.to!==currentDay())throw Error('Esta consulta muestra el estado actual. Seleccioná la fecha de hoy en la aplicación.');
  if(!request.automatic&&!confirm('¿Preparar y enviar '+p.name+' a tu aplicación? Se generará una vez y no se guardará un archivo en Descargas.'))return;
  try{
-  verify();replyReport('toto-report-stage',{message:'Abriendo '+p.name+' en SICOIN…'});
+  traceReport('requested-start');verify();replyReport('toto-report-stage',{message:'Abriendo '+p.name+' en SICOIN…'});
   if(p.kind==='dynamic')await openIncomeForRequest(p);
   else try{profileDocument(p)}catch{await openSelected()}
   let bytes,extension,note='';
@@ -1027,9 +1039,9 @@ async function updateRequestedReport(){
    const timer=setTimeout(()=>{window.removeEventListener('message',listener);reject(Error('El archivo se envió, pero no se confirmó su recepción. Volvé a la aplicación antes de generar otra vez.'));},60000);
    window.addEventListener('message',listener);
   });
-  replyReport('toto-report-file',{bytes,extension,reportType:p.name,to:request.to,municipality:'12100801'});
-  const result=await received;status.textContent=result.message+note;if(!result.ok)throw Error(result.message);
- }catch(error){replyReport('toto-report-stage',{message:error.message,stopped:true});throw error;}
+  traceReport('report-sending');replyReport('toto-report-file',{bytes,extension,reportType:p.name,to:request.to,municipality:'12100801'});
+  const result=await received;traceReport(result.ok?'report-saved':'report-rejected');status.textContent=result.message+note;if(!result.ok)throw Error(result.message);
+ }catch(error){traceReport('requested-failed');replyReport('toto-report-stage',{message:error.message,stopped:true});throw error;}
 }
 updateReportButton.onclick=()=>runAction(updateRequestedReport);
 const originalDownload=downloadButton.onclick;
