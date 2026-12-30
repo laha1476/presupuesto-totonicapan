@@ -155,6 +155,19 @@ function filters(rows){
  d=doc(profiles[1]);active=[heading,menu];
  await vm.runInContext('openSelected()',ctx);
  assert.deepEqual(clicks,['Menú','Gobiernos locales','Ejecucion','Reportes','Abrir']);
+ // CODEDE must unfold its own menu before looking for the maintenance link.
+ const originalLabel=route.textContent;
+ const originalLabels=folders.slice(1,4).map(f=>f.textContent);
+ route.textContent='Cuenta Única del Tesoro';route.shown=false;
+ ['Gobiernos locales','Tesoreria','Administracion de cuentas'].forEach((label,i)=>{
+  const row=folders[i+1];row.textContent=label;row.shown=!i;row.querySelector('img').src='/icons/plusik.gif';
+ });
+ active=[heading,menu];layer.style.visibility='hidden';const beforeAccounts=clicks.length;
+ await vm.runInContext('showIncomeMenu(true)',ctx);
+ assert.deepEqual(clicks.slice(beforeAccounts),['Menú','Gobiernos locales','Ejecucion','Reportes']);
+ assert.equal(route.shown,true);
+ route.textContent=originalLabel;originalLabels.forEach((label,i)=>folders[i+1].textContent=label);
+ clicks.splice(beforeAccounts);
  menu.body.innerText='Performing security verification';
  active=[heading,menu];await assert.rejects(vm.runInContext('openSelected()',ctx),/verificar el acceso/);
  menu.body.innerText='Gobiernos locales';

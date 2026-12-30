@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Totonicapán · Consultas de solo lectura
-// @version      2.5.7
+// @version      2.5.8
 // @description  Incluye Cheques en PDF o Excel. Consulta y traslada XLS a petición del usuario. No inicia sesión ni modifica registros. En Ingresos graba los filtros del reporte.
 // @match        https://sicoingl.minfin.gob.gt/presentacion/general/frmListaEjercicios.aspx*
 // @match        https://sicoingl.minfin.gob.gt/presentacion/menu/index.html*
@@ -10,7 +10,7 @@
 // ==/UserScript==
 (()=>{
 'use strict';
-const VERSION='2.5.7';
+const VERSION='2.5.8';
 if(window!==top||document.getElementById('totoReportes'))return;
 const normal=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
 const routes=[
@@ -546,12 +546,14 @@ function incomeStage(message){
  status.textContent=message;
  if(typeof replyReport==='function')replyReport('toto-report-stage',{message});
 }
-async function showIncomeMenu(){
+async function showIncomeMenu(accounts=false){
  const heading=docs().find(d=>/\/menu\/heading[.]aspx$/i.test(d.location.pathname));
  const frame=heading?.getElementById('MenuNavegacion');
  if(!frame)return;
- incomeStage('Ingresos · Abriendo el menú de SICOIN…');
- const path=['Gobiernos locales','Ejecucion','Reportes'];
+ const stage=message=>{status.textContent=message;};
+ stage('Abriendo el menú de SICOIN…');
+ const path=accounts?['Gobiernos locales','Tesoreria','Administracion de cuentas']:['Gobiernos locales','Ejecucion','Reportes'];
+ const label=accounts?'cuenta unica del tesoro':'dinamico de ejecucion presupuestaria de ingresos';
  const isOpen=()=>{
   const layer=heading.getElementById('Menu');
   return layer?.style?.visibility?layer.style.visibility==='visible':visible(frame);
@@ -578,7 +580,7 @@ async function showIncomeMenu(){
    throw Error('SICOIN pide verificar el acceso dentro del menú. Completá la verificación antes de actualizar.');
   if(/403.{0,5}forbidden|access is denied|error no controlado del sistema/i.test(menu.body.innerText))
    throw Error('SICOIN devolvió un error al abrir el menú. No se solicitaron filtros.');
-  const links=[...menu.querySelectorAll('a[id^="itemTextLink"]')].filter(e=>visible(e)&&normal(e.textContent)==='dinamico de ejecucion presupuestaria de ingresos');
+  const links=[...menu.querySelectorAll('a[id^="itemTextLink"]')].filter(e=>visible(e)&&normal(e.textContent)===label);
   let target=null;
   if(links.length===1)target=links[0];
   else{
@@ -607,13 +609,13 @@ async function showIncomeMenu(){
   if(/\/plus/i.test(target.src)){
    const link=target.closest('a');
    if(!link)throw Error('Falta el control para desplegar '+path[step]+'.');
-   incomeStage('Ingresos · Abriendo '+path[step]+'…');
+   stage('Abriendo '+path[step]+'…');
    link.click();
   }
   step++;last=null;count=0;
-  reason='No se desplegó '+(path[step]||'el reporte de Ingresos')+'.';
+  reason='No se desplegó '+(path[step]||label)+'.';
  }
- throw Error(reason+' No se grabaron filtros.');
+ throw Error(reason+' No se abrió la consulta.');
 }
 async function openIncomeForRequest(p){
  if(dynamicPreparationBlocked)throw Error('Se detuvo Ingresos. Hay filtros pendientes de verificar. No se repetirá la preparación.');
@@ -646,7 +648,7 @@ async function openSelected(reopen=false){
  let previousIncome=null;try{previousIncome=profileDocument(p)}catch{}
  if(!reopen&&previousIncome&&(p.kind!=='dynamic'||!dynamicPreparationBlocked&&!incomeGridDown())){if(p.kind==='dynamic')return incomeFramesReady(p);return previousIncome;}
  if(p.kind==='accounts'&&docs().some(d=>documentID(d)==='00814267'&&d.getElementById('DataGrid1')))return;
- if(p.kind==='dynamic')await showIncomeMenu();
+ if(p.kind==='dynamic'||p.kind==='accounts')await showIncomeMenu(p.kind==='accounts');
  const menu=docs().find(d=>/\/menu\/frmmenu.aspx$/i.test(d.location.pathname));
  const matches=menu?[...menu.querySelectorAll('a[id^="itemTextLink"]')].filter(a=>{
   if(p.kind==='dynamic'&&a.getClientRects&&!visible(a))return false;
