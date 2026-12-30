@@ -471,7 +471,7 @@ function mount(){
   try{if(!window.reportsRequest)throw Error('El servicio de reportes todavía no está habilitado.');await window.reportsRequest('status');}
   catch(e){child.close();$('Update').disabled=false;message(e.message+' No se solicitó ningún reporte a SICOIN.',true);return;}
   if(attempt!==launch){child.close();return;}
-  child.location.href='https://sicoingl.minfin.gob.gt/';
+  child.location.href='https://sicoingl.minfin.gob.gt/presentacion/login/frmLoginNuevo.aspx';
   const post=()=>child.postMessage(request,'https://sicoingl.minfin.gob.gt');
   const expired=()=>{disconnect();$('Progress').textContent='No se completó la recepción. Revisá la pestaña de SICOIN antes de volver a generar.';};
   let received=false;
