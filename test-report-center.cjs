@@ -42,7 +42,9 @@ const binary=XLSX.write(wb,{type:'buffer',bookType:'xlsx'});
  // A slow file selected before changing report cannot overwrite the new selection.
  let resolve;Object.defineProperty(el('File'),'files',{configurable:true,value:[{name:'slow.xlsx',size:100,arrayBuffer:()=>new Promise(r=>resolve=r)}]});const reading=el('File').onchange();el('Type').value='Transferencias';el('Type').onchange();resolve(binary);await reading;assert.equal(el('Preview').hidden,true);assert.equal(el('Type').value,'Transferencias');
  // App-initiated report transfer: origin/source/token/type checks and no manual file selection.
- let sent=[],child={location:{},close(){},postMessage:(data,origin)=>sent.push({data,origin})};w.open=()=>child;
+ let sent=[],opened=0,navigated=0,closed=0,focused=0;
+ const makeChild=()=>({closed:false,location:{set href(value){navigated++;}},focus(){focused++;},close(){closed++;this.closed=true;},postMessage:(data,origin)=>sent.push({data,origin})});
+ let child=makeChild();w.open=()=>{opened++;return child;};
  w.reportsRequest=async action=>{if(action==='status')return {ok:true};assert.equal(action,'save');return {stored:true,id:'1'}};
  el('Type').value='Ingresos';el('Type').onchange();el('Date').value=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
  await el('Update').onclick();assert.equal(sent.length,1);const request=sent[0].data;assert.equal(request.reportType,'Ingresos');assert.equal(sent[0].origin,'https://sicoingl.minfin.gob.gt');
@@ -61,5 +63,15 @@ const binary=XLSX.write(wb,{type:'buffer',bookType:'xlsx'});
  await el('Update').onclick();const failed=sent.at(-1).data;
  w.dispatchEvent(new w.MessageEvent('message',{origin:'https://sicoingl.minfin.gob.gt',source:child,data:{type:'toto-report-stage',token:failed.token,stopped:true,message:'SICOIN devolvió un error.'}}));
  assert.equal(el('Update').disabled,false);assert.match(el('Progress').textContent,/devolvió un error/);
+ // A different report and a service failure must preserve the authenticated window.
+ el('Type').value='Transferencias';el('Type').onchange();
+ await el('Update').onclick();
+ assert.equal(sent.at(-1).data.reportType,'Transferencias');
+ assert.equal(opened,1);assert.equal(navigated,1);assert.equal(closed,0);assert.ok(focused>=3);
+ el('Type').onchange();const service=w.reportsRequest;
+ w.reportsRequest=async()=>{throw Error('Servicio temporalmente no disponible')};
+ await el('Update').onclick();assert.equal(closed,0);assert.equal(opened,1);assert.equal(navigated,1);
+ w.reportsRequest=service;child.closed=true;child=makeChild();
+ await el('Update').onclick();assert.equal(opened,2);assert.equal(navigated,2);
  dom.window.close();console.log('PASS: 8 types; wrong origin/type; limits; original row numbering; all PDF rows/sheets/columns; filtering; upload/paging; save/reload; stale-file race.');
 })().catch(e=>{console.error(e);process.exit(1)});

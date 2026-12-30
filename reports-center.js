@@ -453,7 +453,7 @@ function mount(){
      pendingCloud={archiveId:id,document:{...next}};
      await saveCloud();
    }}catch(e){message(e.message,true)}};
- let connection=null,launch=0;
+ let connection=null,launch=0,sicoinWindow=null;
  window.addEventListener('budget-year-change',()=>{disconnect();reading++;report=null;expensePreview=null;pendingCloud=null;dirty=false;page=0;$('Date').value=window.municipalBudget.end();$('From').value=window.municipalBudget.year()+'-01-01';$('CloudHistory').replaceChildren();$('Confirm').checked=false;render();message('Presupuesto '+window.municipalBudget.year()+' · Seleccioná un reporte de este ejercicio.');});
  function disconnect(){launch++;if(connection){clearInterval(connection.timer);clearTimeout(connection.timeout);window.removeEventListener('message',connection.listener);connection=null;}$('Update').disabled=false;}
  $('Update').onclick=async()=>{
@@ -464,14 +464,18 @@ function mount(){
   if(['CODEDE','Pendientes'].includes(type)&&to!==today()){message('Esta consulta muestra el estado actual. Seleccioná la fecha de hoy.',true);return;}
   if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!Number.isFinite(Date.parse(from))||new Date(from).toISOString().slice(0,10)!==from||from>to||from.slice(0,4)!==to.slice(0,4)){message('Revisá la fecha inicial.',true);return;}
   const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
-  const child=window.open('about:blank','_blank');
+  // Keep the authenticated window when changing report or retrying a failed query.
+  const fresh=!sicoinWindow||sicoinWindow.closed;
+  const child=fresh?window.open('about:blank','_blank'):sicoinWindow;
   if(!child){message('Safari no abrió SICOIN. Permití la ventana y volvé a tocar Actualizar.',true);return;}
   const request={type:'toto-report-request',token,reportType:type,from,to,automatic:true};
   $('Update').disabled=true;
   try{if(!window.reportsRequest)throw Error('El servicio de reportes todavía no está habilitado.');await window.reportsRequest('status');}
-  catch(e){child.close();$('Update').disabled=false;message(e.message+' No se solicitó ningún reporte a SICOIN.',true);return;}
-  if(attempt!==launch){child.close();return;}
-  child.location.href='https://sicoingl.minfin.gob.gt/presentacion/login/frmLoginNuevo.aspx';
+  catch(e){if(fresh){child.close();if(sicoinWindow===child)sicoinWindow=null;}$('Update').disabled=false;message(e.message+' No se solicitó ningún reporte a SICOIN.',true);return;}
+  if(attempt!==launch){if(fresh){child.close();if(sicoinWindow===child)sicoinWindow=null;}return;}
+  sicoinWindow=child;
+  if(fresh)child.location.href='https://sicoingl.minfin.gob.gt/presentacion/login/frmLoginNuevo.aspx';
+  else {child.focus?.();window.webkit?.messageHandlers?.municipal?.postMessage({action:'openSicoin'});}
   const post=()=>child.postMessage(request,'https://sicoingl.minfin.gob.gt');
   const expired=()=>{disconnect();$('Progress').textContent='No se completó la recepción. Revisá la pestaña de SICOIN antes de volver a generar.';};
   let received=false;
