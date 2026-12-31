@@ -396,7 +396,9 @@ const profiles=[
  {name:'CODEDE',kind:'accounts',entry:'/presentacion/general/frmMantenimiento.aspx?ID=00814267',reportID:'00814610',prepare:'Abrir cuentas escriturales',download:'Exportar cuentas escriturales para Excel (CSV)'}
 ];
 const chequeProfile={name:'Cheques',kind:'checks'};
-const currentProfile=()=>sel.value==='cheques'?chequeProfile:profiles[sel.selectedIndex];
+const contractProfile={name:'Contratos',kind:'contracts'};
+const contractOption=document.createElement('option');contractOption.value='contracts';contractOption.textContent='Contratos';if(window.webkit?.messageHandlers?.municipal)sel.append(contractOption);
+const currentProfile=()=>sel.value==='contracts'?contractProfile:sel.value==='cheques'?chequeProfile:profiles[sel.selectedIndex];
 const currentDay=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
 const toDMY=s=>s.split('-').reverse().join('/');
 const rangeBox=document.createElement('div');
@@ -1368,6 +1370,7 @@ updateActions=function(){
 
  checkBox.hidden=!checks;extras.hidden=checks;
  if(checks){rangeBox.hidden=true;primary.disabled=actionBusy||transferBusy;showCheckState();placePanel();return}
+ if(sel.value==='contracts'){rangeBox.hidden=true;extras.hidden=true;primary.hidden=false;primary.disabled=actionBusy||transferBusy;primary.textContent='Consultar contratos en Excel';help.textContent='Consulta el Reporte Dinámico Contratos del ejercicio seleccionado. No registra ni modifica contratos.';placePanel();return}
  originalUpdateActions();
  const p=currentProfile();
  primary.disabled=actionBusy||transferBusy;
@@ -1375,6 +1378,7 @@ updateActions=function(){
  help.textContent=p.importable?'Abre el consolidado, prepara el Excel, comprueba los 11 importes y guarda un corte nuevo. Los cortes existentes se conservan.':p.kind==='accounts'?'Lee todas las cuentas y confirma su guardado en la aplicación. Si hay varias cuentas de tesorería, te pedirá elegir una.':'La actualización se inicia desde Reportes SICOIN en la aplicación. Las herramientas manuales están en Opciones adicionales.';
 };
 primary.onclick=()=>{
+ if(sel.value==='contracts'){if(!actionBusy&&!transferBusy){status.textContent='Solicitando contratos…';window.webkit.messageHandlers.municipal.postMessage({action:'contractsOnly',day:fiscalEnd()});}return}
  if(sel.value==='cheques'){if(!actionBusy&&!transferBusy)runAction(doChecks);return}
  if(actionBusy||transferBusy)return;
  if(currentProfile().importable){sel.disabled=true;transfer(true,true).finally(()=>{sel.disabled=false;updateActions()});}
