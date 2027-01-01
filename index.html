@@ -88,14 +88,20 @@ async function checksApi(payload){
  return data;
 };
 window.accountsRequest=async function(action,consultation){
+  const year=window.municipalBudget.year();
+  if(action==='save')window.municipalBudget.assert(consultation?.date);
   var password=municipalBridge?null:await clave('codede');
   if(!municipalBridge&&!password)throw new Error('Operación cancelada.');
-  var payload=Object.assign({},consultation,{action:action});
+  if(window.municipalBudget.year()!==year)throw Error('Cambió el ejercicio durante la consulta de cuentas.');
+  var payload=Object.assign({},consultation,{action:action,year});
   var response=municipalBridge?await municipalPost('accounts',payload):await fetch('https://br-fragrant-dew-bduj2wj3-cuentascodede.compute.c-8.us-east-2.aws.neon.tech/accounts',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+password},body:JSON.stringify(payload),signal:AbortSignal.timeout(25000)});
   if(response.status===401)sessionStorage.removeItem('clave_cuentas_codede');
   if(response.status===404)throw new Error('La base de datos de cuentas todavía no está habilitada.');
   var result=await response.json();
   if(!response.ok||result.ok!==true)throw new Error(result.error||'La operación no se completó.');
+  if(window.municipalBudget.year()!==year)throw Error('Cambió el ejercicio; recuperá las cuentas del año seleccionado.');
+  if(action==='latest'&&result.consultation&&result.consultation.date?.slice(0,4)!==year)throw Error('Neon devolvió cuentas de otro ejercicio. No se mostrarán como cuentas de '+year+'.');
+  if(action==='save'&&(result.stored!==true||!result.id||result.date!==consultation.date))throw Error('Neon no confirmó el guardado de cuentas del ejercicio '+year+'.');
   return result;
 };
 window.reportsRequest=async function(action,payload){
@@ -6704,14 +6710,14 @@ el('Open').onclick=()=>{
  if(!btn||window!==top)return;
  const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
- let running=false,changed=false;
+ let running=false,changed=false,sicoinWindow=null;
  window.addEventListener('budget-year-change',()=>{changed=true;if(!running){note.textContent='';list.replaceChildren()}});
  function assertDay(day){if(changed||day!==today()||day!==window.municipalBudget.end())throw Error('Cambió el ejercicio o el día. Volvé a iniciar.');window.municipalBudget.assert(day)}
  async function annual(day){
   const launch=Array.from($('gestionAnual').querySelectorAll('button')).find(b=>b.textContent==='Consultar saldos y expedientes en SICOIN GL');
   if(!launch||launch.disabled||!window.finishAnnual)throw Error('Revisá la consulta anual en Órdenes y contratos.');
   const original=Object.getOwnPropertyDescriptor(window,'receiveAnnual');
-  const finish=window.finishAnnual,receive=window.receiveAnnual,results=new Set();
+  const finish=window.finishAnnual,receive=window.receiveAnnual,receiveContracts=window.receiveDynamicContracts,results=new Set();
   let orders=false;
   try{
    await new Promise((resolve,reject)=>{
@@ -6722,12 +6728,16 @@ el('Open').onclick=()=>{
      if(i===2&&window.preparePurchaseOrders){try{window.preparePurchaseOrders();orders=await window.receivePurchaseOrders(day,data)}finally{window.finishPurchaseOrders('');$('gestionAnual').close()}}
      const ok=await receive(i,d,data);if(ok)results.add(i);return ok;
     };
+    if(typeof receiveContracts==='function')window.receiveDynamicContracts=async(d,data)=>{
+     assertDay(day);if(d!==day)return false;
+     const ok=await receiveContracts(d,data);if(ok===true)results.add(1);return ok;
+    };
     batchReceive.withFiles=true;
     Object.defineProperty(window,'receiveAnnual',{configurable:true,writable:true,value:batchReceive});
     launch.click();
    });
    return 'Contratos y órdenes comprobados';
-  }finally{window.finishAnnual=finish;Object.defineProperty(window,'receiveAnnual',original)}
+  }finally{window.finishAnnual=finish;if(receiveContracts)window.receiveDynamicContracts=receiveContracts;Object.defineProperty(window,'receiveAnnual',original)}
  }
  function request(child,type,from,to){
   const pair=type==='Cheques',token=pair?crypto.randomUUID():crypto.randomUUID().replaceAll('-','');
@@ -6778,7 +6788,10 @@ el('Open').onclick=()=>{
    const rows=TotoAccountsCSV.parse(csv);if(!rows.length)throw Error('Sin cuentas válidas.');
    const prev=await window.accountsRequest('latest');assertDay(to);
    if(prev.consultation?.date===to&&prev.consultation.text===csv)return 'Sin cambios';
-   await window.accountsRequest('save',{date:to,name,text:csv});return rows.length+' cuentas guardadas';
+   await window.accountsRequest('save',{date:to,name,text:csv});assertDay(to);
+   const saved=await window.accountsRequest('latest');assertDay(to);
+   if(saved.consultation?.date!==to||saved.consultation.text!==csv)throw Error('No se recuperó de Neon el corte de cuentas enviado.');
+   return rows.length+' cuentas guardadas y comprobadas';
   }
   if(!csv){const m=new Uint8Array(bytes);if(!(m[0]===208&&m[1]===207||m[0]===80&&m[1]===75))throw Error('No se recibió Excel.')}
   const wb=csv?XLSX.read(csv,{type:'string',raw:true}):XLSX.read(bytes,{type:'array',cellFormula:false,cellHTML:false,cellText:true,sheetRows:20002});
@@ -6806,7 +6819,9 @@ el('Open').onclick=()=>{
    assertDay(day);
    if(native)await step('Órdenes y contratos',()=>annual(day));
    else {errors++;count++;const row=document.createElement('li');row.textContent='Órdenes y contratos · Requiere la app de iPhone o iPad.';list.append(row)}
-   assertDay(day);child=window.open(origin+'/presentacion/login/frmLoginNuevo.aspx','_blank');if(!child)throw Error('Permití la ventana de SICOIN.');
+   assertDay(day);
+   if(!sicoinWindow||sicoinWindow.closed){sicoinWindow=window.open(origin+'/presentacion/login/frmLoginNuevo.aspx','_blank');}
+   child=sicoinWindow;if(!child)throw Error('Permití la ventana de SICOIN.');child.focus?.();
    for(const type of [...TotoReports.TYPES,'Cheques']){
     assertDay(day);if(child.closed)throw Error('Se cerró SICOIN.');
     await step(type,async()=>{const f=await request(child,type,from,day);try{const status=await save(type,f,from,day);f.reply?.(true,status);return status}catch(e){f.reply?.(false,'Revisá el resumen de la aplicación.');throw e}});
@@ -6814,7 +6829,7 @@ el('Open').onclick=()=>{
    }
    note.textContent=(errors?'Actualización parcial':'Actualización completada')+' · '+(count-errors)+' de '+count+' confirmados · '+day;
   }catch(e){note.textContent='Actualización interrumpida. '+e.message}
-  finally{running=false;btn.disabled=false;try{child?.close()}catch{} }
+  finally{running=false;btn.disabled=false;}
  };
 })();
 </script>
