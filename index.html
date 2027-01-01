@@ -6728,9 +6728,9 @@ el('Open').onclick=()=>{
      if(i===2&&window.preparePurchaseOrders){try{window.preparePurchaseOrders();orders=await window.receivePurchaseOrders(day,data)}finally{window.finishPurchaseOrders('');$('gestionAnual').close()}}
      const ok=await receive(i,d,data);if(ok)results.add(i);return ok;
     };
-    if(typeof receiveContracts==='function')window.receiveDynamicContracts=async(d,data)=>{
+    if(typeof receiveContracts==='function')window.receiveDynamicContracts=async(d,data,part)=>{
      assertDay(day);if(d!==day)return false;
-     const ok=await receiveContracts(d,data);if(ok===true)results.add(1);return ok;
+     const ok=await receiveContracts(d,data,part);if(ok===true&&(part===undefined||window.contractPartsComplete?.(d)))results.add(1);return ok;
     };
     batchReceive.withFiles=true;
     Object.defineProperty(window,'receiveAnnual',{configurable:true,writable:true,value:batchReceive});

@@ -1,5 +1,5 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const src=fs.readFileSync('ios/App/Resources/SicoinNative.js','utf8');
+const src=require('child_process').execFileSync('unzip',['-p','ios-source.zip','ios/App/Resources/SicoinNative.js'],{encoding:'utf8'});
 const helper=src.slice(src.indexOf('async function prepareAnnualFilter'),src.indexOf('// A single request per report.'));
 async function run(index,bad=false,missing=false){
  let applied=false,checks=0,clicks=0,pages=[];
@@ -14,4 +14,4 @@ async function run(index,bad=false,missing=false){
  if(bad||missing){await assert.rejects(context.prepare(d,index));return;}
  assert.equal(await context.prepare(d,index),next);assert.equal(applied,true);assert.equal(clicks,1);assert.equal(controls.txtDescriptiva.value,'0');assert.ok(checks>=2);
 }
-(async()=>{for(const index of [1,2]){await run(index);await run(index,true);await run(index,false,true);}assert.match(src,/d=await prepareAnnualFilter\(d,index\);\}\s*status.textContent='Preparando Excel/);console.log('PASS: filter applied once, refreshed form returned, incorrect/missing filters rejected; Excel selected afterward');})().catch(e=>{console.error(e);process.exitCode=1});
+(async()=>{for(const index of [1,2]){await run(index);await run(index,true);await run(index,false,true);}assert.match(src,/d=await prepareAnnualFilter\(d,index,lower,upper\);\}\s*status.textContent='Preparando Excel/);console.log('PASS: filter applied once, refreshed form returned, incorrect/missing filters rejected; Excel selected afterward');})().catch(e=>{console.error(e);process.exitCode=1});

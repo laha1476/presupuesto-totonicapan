@@ -58,3 +58,8 @@ require('./test-fiscal.cjs');
 
 require('./test-daily-refresh.cjs');
 require('./test-purchase-native.cjs');
+
+require('./test-dynamic-contracts.cjs');
+require('./test-batch-contracts.cjs');
+require('./test-annual-filter.cjs');
+require('./test-contract-ranges.cjs');

@@ -70,7 +70,14 @@ window.mergeAnnualDocument=function(source,previous,incoming){
    const queued=await all('pending');pendingCount=queued.length;
    for(const entry of queued){
     if(entry.conflict)continue;
-    try{const result=await window.annualRequest(entry.body);if(result.request_id!==entry.request_id)throw Error('No se recibió el comprobante de guardado.');await remove(entry.request_id);pendingCount--;await read(entry.body.year)}
+    try{
+     const result=await window.annualRequest(entry.body);
+     if(result.request_id!==entry.request_id)throw Error('No se recibió el comprobante de guardado.');
+     await read(entry.body.year);
+     const saved=cache.get(entry.body.year+'|'+entry.body.source);
+     if(saved?.request_id!==entry.request_id||saved.cutoff!==entry.body.cutoff||JSON.stringify(saved.payload.cols)!==JSON.stringify(entry.body.document.cols)||JSON.stringify(saved.payload.rows)!==JSON.stringify(entry.body.document.rows))throw Error('Neon no devolvió el contenido enviado. Se conserva la copia pendiente.');
+     await remove(entry.request_id);pendingCount--;
+    }
     catch(e){if(e.conflict){entry.conflict=true;await put('pending',entry)}status.textContent='Consulta conservada en este dispositivo, pendiente de Neon. '+e.message;break}
    }
    pendingRows=await all('pending');pendingCount=pendingRows.length;render();return pendingCount;
@@ -134,7 +141,20 @@ window.mergeAnnualDocument=function(source,previous,incoming){
  };f.withFiles=true;return f}
  wrapped=wrap(receiver);
  Object.defineProperty(window,'receiveAnnual',{configurable:true,get:()=>wrapped,set:fn=>{receiver=fn;wrapped=wrap(fn)}});
- window.annualNeon={save,sync,normalize};
+ async function contractRanges(cut){
+  window.municipalBudget.assert(cut);const y=cut.slice(0,4);
+  await read(y);
+  const maximum=items=>{let max=0;for(const d of items){if(!['contracts','import-contracts'].includes(d.source))continue;const col=d.payload?.cols?.findIndex(c=>norm(c)==='EXPEDIENTE');if(col<0||col===undefined)continue;for(const row of d.payload.rows){const n=Number(row[col]);if(!Number.isSafeInteger(n)||n<0||n>30000)throw Error('Expediente inválido para planificar contratos.');max=Math.max(max,n);}}return max;};
+  let max=maximum(documents(y));
+  // Previous-year identifiers only bound query ranges. No previous-year payload
+  // is cached, displayed or written into the selected fiscal year.
+  if(!max){const previous=String(Number(y)-1);const r=await window.annualRequest({action:'documents-read',year:previous});if(!Array.isArray(r.documents)||r.documents.some(d=>String(d.year)!==previous))throw Error('No se pudo comprobar el histórico para planificar contratos.');max=maximum(r.documents);}
+  if(year()!==y)throw Error('Cambió el ejercicio durante la planificación.');
+  const last=Math.floor(max/100)*100,ranges=[];
+  for(let lower=0;lower<=last;lower+=100)ranges.push({lower,upper:lower===last?-1:lower+100});
+  return ranges;
+ }
+ window.annualNeon={save,sync,normalize,contractRanges};
  window.addEventListener('budget-year-change',()=>{el('Date').value=window.municipalBudget.end();status.textContent='Presupuesto '+year();render();sync()});
  retry.onclick=()=>sync(true);
  el('Open').addEventListener('click',()=>sync());el('Date').addEventListener('change',()=>sync(true));
