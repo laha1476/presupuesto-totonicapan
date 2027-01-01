@@ -63,3 +63,5 @@ require('./test-dynamic-contracts.cjs');
 require('./test-batch-contracts.cjs');
 require('./test-annual-filter.cjs');
 require('./test-contract-ranges.cjs');
+
+require('./test-batch-resume.cjs');

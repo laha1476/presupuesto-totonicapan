@@ -6710,8 +6710,19 @@ el('Open').onclick=()=>{
  if(!btn||window!==top)return;
  const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guatemala'}).format(new Date());
- let running=false,changed=false,sicoinWindow=null;
- window.addEventListener('budget-year-change',()=>{changed=true;if(!running){note.textContent='';list.replaceChildren()}});
+ let running=false,changed=false,sicoinWindow=null,checkpoint=null;
+ const checkpointKey=day=>'municipal.batch.v1.'+day;
+ const stepNames=()=>['Órdenes y contratos',...TotoReports.TYPES,'Cheques'];
+ function readCheckpoint(day){
+  try{const p=JSON.parse(localStorage.getItem(checkpointKey(day)));if(p?.version===1&&p.day===day&&p.year===day.slice(0,4)&&Array.isArray(p.done)&&p.done.every(x=>typeof x==='string'&&stepNames().includes(x)))return p}catch{}
+  return {version:1,day,year:day.slice(0,4),done:[]};
+ }
+ function persistCheckpoint(){localStorage.setItem(checkpointKey(checkpoint.day),JSON.stringify(checkpoint))}
+ function resumeLabel(){const day=window.municipalBudget.end(),p=readCheckpoint(day);btn.textContent=p.done.length&&p.done.length<stepNames().length?'Continuar pendientes de '+p.year:'Actualizar todo desde SICOIN'}
+ const sessionError=()=>Object.assign(Error('SICOIN solicita ingresar nuevamente. Ingresá y luego tocá Continuar pendientes.'),{code:'SICOIN_SESSION_EXPIRED'});
+ window.municipalBatchSessionExpired=year=>{if(running&&checkpoint?.year===String(year))window.dispatchEvent(new CustomEvent('municipal-sicoin-session-expired',{detail:{year:String(year)}}))};
+ resumeLabel();
+ window.addEventListener('budget-year-change',()=>{changed=true;if(!running){note.textContent='';list.replaceChildren();resumeLabel()}});
  function assertDay(day){if(changed||day!==today()||day!==window.municipalBudget.end())throw Error('Cambió el ejercicio o el día. Volvé a iniciar.');window.municipalBudget.assert(day)}
  async function annual(day){
   const launch=Array.from($('gestionAnual').querySelectorAll('button')).find(b=>b.textContent==='Consultar saldos y expedientes en SICOIN GL');
@@ -6745,7 +6756,9 @@ el('Open').onclick=()=>{
   const post=data=>child.postMessage(data,origin);
   return new Promise((resolve,reject)=>{
    const buffers={};let accepted=false;
-   const done=(error,result)=>{clearInterval(timer);clearTimeout(timeout);window.removeEventListener('message',onMessage);if(error)reject(Error(error));else resolve(result)};
+   const done=(error,result)=>{clearInterval(timer);clearTimeout(timeout);window.removeEventListener('message',onMessage);window.removeEventListener('municipal-sicoin-session-expired',onExpired);if(error)reject(error instanceof Error?error:Error(error));else resolve(result)};
+   const onExpired=e=>{if(e.detail?.year===to.slice(0,4))done(sessionError())};
+   window.addEventListener('municipal-sicoin-session-expired',onExpired);
    const timer=setInterval(()=>{if(changed||child.closed)return done('Se interrumpió la conexión con SICOIN.');if(!accepted)post(packet)},1400);
    const timeout=setTimeout(()=>done('SICOIN no confirmó la consulta. Revisá la sesión.'),600000);
    function onMessage(e){
@@ -6758,7 +6771,7 @@ el('Open').onclick=()=>{
      buffers[m.k]=m.bytes;if(buffers.c&&buffers.b)done(null,buffers);return;
     }
     if(m.type==='toto-report-ready')accepted=true;
-    if(m.type==='toto-report-stage'){note.textContent=m.message;if(m.stopped)done(m.message||'SICOIN detuvo la consulta.');return}
+    if(m.type==='toto-report-stage'){note.textContent=m.message;if(m.code==='SICOIN_SESSION_EXPIRED')done(sessionError());else if(m.stopped)done(m.message||'SICOIN detuvo la consulta.');return}
     if(m.type!=='toto-report-file')return;
     const reply=(ok,message)=>post({type:'toto-report-result',token,ok,message});
     if(m.reportType!==type||m.to!==to||m.municipality!=='12100801'||!(m.bytes instanceof ArrayBuffer)||!m.bytes.byteLength||m.bytes.byteLength>12000000||m.extension!==(['Pendientes','CODEDE'].includes(type)?'csv':'xls')){reply(false,'Archivo inesperado');return done('Revisá el archivo recibido.')}
@@ -6810,9 +6823,14 @@ el('Open').onclick=()=>{
   const day=window.municipalBudget.end(),from=day.slice(0,4)+'-01-01';changed=false;
   if(day!==today()){note.textContent='Elegí el ejercicio actual para actualizar todo.';return}
   const native=!!window.webkit?.messageHandlers?.municipal;
+  checkpoint=readCheckpoint(day);
+  if(checkpoint.done.length===stepNames().length)checkpoint={version:1,day,year:day.slice(0,4),done:[]};
+  // Fail before consulting if durable progress cannot be stored.
+  try{persistCheckpoint()}catch{note.textContent='No se pudo guardar el avance en este dispositivo. No se inició la actualización.';return}
   running=true;btn.disabled=true;list.replaceChildren();let child,errors=0,count=0;
   const step=async(name,fn)=>{const row=document.createElement('li');list.append(row);row.textContent=name+' · Consultando…';note.textContent='En curso · '+name;count++;
-   try{assertDay(day);const result=await fn();row.textContent=name+' · '+result;row.style.color='#176144'}catch(e){errors++;row.style.color='#913b1b';row.textContent=name+' · Sin confirmar. '+String(e.message||e).slice(0,280)}};
+   if(checkpoint.done.includes(name)){row.textContent=name+' · Ya confirmado; conservado';row.style.color='#176144';return}
+   try{assertDay(day);const result=await fn();assertDay(day);checkpoint.done.push(name);persistCheckpoint();row.textContent=name+' · '+result;row.style.color='#176144'}catch(e){errors++;row.style.color='#913b1b';row.textContent=name+' · Pendiente. '+String(e.message||e).slice(0,280);throw e}};
   try{
    note.textContent='Comprobando acceso antes de iniciar…';
    await window.prepareMunicipalUpdate(day,message=>{note.textContent=message});
@@ -6828,8 +6846,8 @@ el('Open').onclick=()=>{
     await pause(450);
    }
    note.textContent=(errors?'Actualización parcial':'Actualización completada')+' · '+(count-errors)+' de '+count+' confirmados · '+day;
-  }catch(e){note.textContent='Actualización interrumpida. '+e.message}
-  finally{running=false;btn.disabled=false;}
+  }catch(e){note.textContent='Actualización pausada · '+checkpoint.done.length+' de '+stepNames().length+' confirmados · '+day+'. '+e.message+' Lo guardado se conserva. Al resolverlo, tocá Continuar pendientes.'}
+  finally{running=false;btn.disabled=false;btn.textContent=checkpoint.done.length===stepNames().length?'Actualizar todo desde SICOIN':'Continuar pendientes de '+checkpoint.year;}
  };
 })();
 </script>
